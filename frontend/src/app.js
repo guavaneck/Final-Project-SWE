@@ -11,8 +11,10 @@ const state = {
     commentDraft: '',
     replyDrafts: {},
     draftPostId: null,
-    analyticsRange: '30d',
-    analyticsPostId: null
+  analyticsRange: '30d',
+    analyticsPostId: null,
+    gameDraft: null,
+    nativeTileOverrides: null
 };
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
@@ -31,6 +33,7 @@ const communityName = (id) =>
     (state.communities.find((c) => c.id === id) || {}).name || String(id).slice(0, 8);
 
 function go(view, extra = {}) {
+    if (state.view === 'gameDev' && view !== 'gameDev') stopGame();
     clearUploads();
     const next = { view, communityId: null, postId: null, replyTo: null, analyticsPostId: null, ...extra };
     const path = pathFor(next);
@@ -40,6 +43,7 @@ function go(view, extra = {}) {
 }
 
 function pathFor(next) {
+    if (next.view === 'gameDev') return '/game-dev';
     if (next.view === 'post' && next.postId) return `/posts/${encodeURIComponent(next.postId)}`;
     if (next.view === 'analytics' && next.analyticsPostId) return `/analytics/posts/${encodeURIComponent(next.analyticsPostId)}`;
     if (next.view === 'analytics') return '/analytics';
@@ -52,6 +56,7 @@ function pathFor(next) {
 
 function stateFromPath(pathname) {
     if (pathname === '/') return { view: 'home', communityId: null, postId: null };
+    if (pathname === '/game-dev') return { view: 'gameDev', communityId: null, postId: null };
     if (pathname === '/analytics') return { view: 'analytics', communityId: null, postId: null, analyticsPostId: null };
     if (pathname === '/profile') return { view: 'profile', communityId: null, postId: null };
     if (pathname === '/posts/new') return { view: 'newPost', communityId: null, postId: null };
@@ -73,6 +78,33 @@ function syncStateFromLocation() {
         return;
     }
     Object.assign(state, route, { replyTo: null });
+    if (route.view === 'analytics') {
+        const outcome = new URLSearchParams(location.search).get('youtube');
+        if (outcome) {
+            state.notice = outcome === 'connected' ? 'YouTube channel connected.'
+                : outcome === 'denied' ? 'YouTube connection was cancelled.'
+                : 'YouTube could not be connected. Check the server configuration and try again.';
+            history.replaceState({}, '', pathFor(route));
+        }
+    }
+}
+
+async function finishGoogleLogin() {
+    const params = new URLSearchParams(location.search);
+    const code = params.get('google_login');
+    if (!code) return;
+    history.replaceState({}, '', location.pathname);
+    if (code === 'failed') {
+        state.notice = 'Google sign-in could not be completed. Try again.';
+        return;
+    }
+    try {
+        state.user = await api.exchangeGoogleLogin(code);
+        const youtube = params.get('youtube');
+        state.notice = youtube === 'connected' ? 'Signed in with Google and connected your YouTube channel.' : 'Signed in with Google. No eligible YouTube channel was connected.';
+    } catch (err) {
+        state.notice = err.message;
+    }
 }
 
 function noticeView() {
@@ -98,6 +130,24 @@ async function render() {
     $('newPostBtn').hidden = !loggedIn;
     $('logoutBtn').hidden = !loggedIn;
     $('newCommunityBtn').hidden = !loggedIn;
+
+    document.body.classList.toggle('game-dev-route', state.view === 'gameDev');
+    if (state.view === 'gameDev') {
+        if (loggedIn && !state.user) {
+            try { state.user = await api.getUser(); }
+            catch (err) {
+                if (err.status !== 401) throw err;
+            }
+            if (current !== renderCount) return;
+        }
+        $('userBtn').textContent = loggedIn && state.user ? 'u/' + state.user.name : 'Log in';
+        $('nav').innerHTML = '<a class="navitem active" onclick="go(\'gameDev\')">PICO-8 games</a><a class="navitem" onclick="go(\'home\')">← Forum</a>';
+        $('communities').innerHTML = '<p class="meta">Playable PICO-8 cartridges embedded as posts.</p>';
+        $('creatorStudio').innerHTML = '<p class="meta">Make a cartridge in PICO-8, publish it to Lexaloffle, and attach its embed link to a post.</p>';
+        shownPage = 'gameDev';
+        main.innerHTML = pico8GameDevView();
+        return;
+    }
 
     if (!loggedIn) {
         state.user = null;
@@ -154,6 +204,7 @@ async function pageView(user) {
         case 'newCommunity': return newCommunityView();
         case 'profile':      return profileView(user);
         case 'analytics':    return analyticsView();
+        case 'gameDev':      return gameDevView();
     }
     return '';
 }
@@ -175,6 +226,8 @@ function authView() {
     <button class="primary" onclick="submitRegister()">Register</button>
     <button class="link" onclick="setAuthMode('login')">Already have an account? Log in</button>
     </div>
+    <div class="oauth-divider"><span>or</span></div>
+    <button class="google-login" onclick="startGoogleLogin()"><span aria-hidden="true">G</span> Continue with Google</button>
     </div>`;
     return `
     <div class="card">
@@ -187,6 +240,8 @@ function authView() {
     <button class="primary" onclick="submitLogin()">Log in</button>
     <button class="link" onclick="setAuthMode('register')">Need an account? Register</button>
     </div>
+    <div class="oauth-divider"><span>or</span></div>
+    <button class="google-login" onclick="startGoogleLogin()"><span aria-hidden="true">G</span> Continue with Google</button>
     </div>`;
 }
 
@@ -213,6 +268,13 @@ async function submitRegister() {
         });
         state.user = null;
         render();
+    } catch (err) { fail(err); }
+}
+
+async function startGoogleLogin() {
+    try {
+        const {authorizationUrl} = await api.startGoogleLogin();
+        location.assign(authorizationUrl);
     } catch (err) { fail(err); }
 }
 
@@ -389,6 +451,7 @@ async function shareCurrentPost() {
 }
 
 function analyticsChart(post) {
+    if (!post.series.length) return '<div class="empty">Daily forum-vote history is not charted for the all-time range.</div>';
     const width = 720, height = 260, middle = 130, pad = 28;
     const max = Math.max(1, ...post.series.flatMap((p) => [p.upvotes, p.downvotes]));
     const scale = (middle - pad) / max;
@@ -411,7 +474,15 @@ function analyticsChart(post) {
 }
 
 async function analyticsView() {
-    const data = await api.getCreatorAnalytics(state.analyticsRange);
+    const [data, youtubeStatus] = await Promise.all([
+        api.getCreatorAnalytics(state.analyticsRange), api.getYouTubeStatus()
+    ]);
+    let youtubeAnalytics = null;
+    let youtubeError = null;
+    if (youtubeStatus.connected) {
+        try { youtubeAnalytics = await api.getYouTubeAnalytics(state.analyticsRange); }
+        catch (err) { youtubeError = err.message; }
+    }
     const selected = state.analyticsPostId
       ? data.posts.find((post) => post.id === state.analyticsPostId)
       : null;
@@ -424,16 +495,20 @@ async function analyticsView() {
       <td>${post.views}</td><td class="up-text">${post.upvotes}</td><td class="down-text">${post.downvotes}</td>
       <td>${post.shares}</td><td>${post.score}</td>
     </tr>`).join('');
+    const youtubePanel = youtubeAnalytics ? youtubeAnalyticsView(youtubeAnalytics, youtubeStatus)
+      : youtubeStatus.connected ? `<div class="card youtube-card"><div class="youtube-heading"><div><h2>YouTube analytics</h2><p class="meta">${esc(youtubeStatus.channel.title)}</p></div><button class="link danger" onclick="disconnectYouTube()">Disconnect</button></div><p class="error-text">${esc(youtubeError || 'YouTube analytics are currently unavailable.')}</p></div>`
+      : `<div class="card youtube-card"><div class="youtube-heading"><div><h2>YouTube analytics</h2><p class="meta">Connect your channel to see verified YouTube data here. It is kept separate from forum-post analytics until you choose to merge them.</p></div><button class="primary" onclick="connectYouTube()">Connect YouTube</button></div></div>`;
     return `<section class="analytics-page">
       ${selected ? `<nav class="analytics-breadcrumb" aria-label="Analytics navigation">
         <button class="link" onclick="showAllAnalytics()">← All posts</button><span>/</span><span>${esc(selected.title)}</span>
       </nav>` : ''}
       <div class="analytics-heading"><div><h1>${selected ? 'Post analytics' : 'Creator analytics'}</h1><p class="meta">${selected ? esc(selected.title) : 'Performance for all your published posts'}</p></div>
         <select aria-label="Analytics date range" onchange="setAnalyticsRange(this.value)">
-          ${['7d','30d','90d'].map((range) => `<option value="${range}"${range === state.analyticsRange ? ' selected' : ''}>Last ${range.slice(0,-1)} days</option>`).join('')}
+          ${['7d','30d','90d','all'].map((range) => `<option value="${range}"${range === state.analyticsRange ? ' selected' : ''}>${range === 'all' ? 'All time' : `Last ${range.slice(0,-1)} days`}</option>`).join('')}
         </select>
       </div>
       <div class="metric-grid">${cards}</div>
+      ${youtubePanel}
       ${selected ? `<div class="analytics-detail-actions row">
         <button onclick="showAllAnalytics()">← All posts analytics</button>
         <button onclick="go('post',{postId:${js(selected.id)}})">Open post</button>
@@ -443,6 +518,49 @@ async function analyticsView() {
         ${rows ? `<div class="table-scroll"><table class="analytics-table"><thead><tr><th>Post</th><th>Views</th><th>Up</th><th>Down</th><th>Shares</th><th>Score</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<div class="empty">Publish a post to start seeing analytics.</div>'}
       </div>
     </section>`;
+}
+
+function youtubeMetric(value) {
+    if (typeof value === 'number') return value.toLocaleString();
+    if (typeof value === 'string' && /^-?\d+(\.\d+)?$/.test(value)) return Number(value).toLocaleString(undefined, {maximumFractionDigits: 1});
+    return value == null ? '—' : String(value);
+}
+
+function youtubeRows(rows, label, value) {
+    if (!rows || !rows.length) return '<p class="meta">No data is available for this period.</p>';
+    return `<div class="table-scroll"><table class="analytics-table youtube-table"><tbody>${rows.map((row) => `<tr><td>${esc(row[label] || 'Unknown')}</td><td>${youtubeMetric(row[value])}</td></tr>`).join('')}</tbody></table></div>`;
+}
+
+function youtubeAnalyticsView(data, status) {
+    const o = data.overview || {};
+    const metrics = [
+      ['Views', o.views], ['Watch time (min)', o.estimatedMinutesWatched], ['Avg. view duration', o.averageViewDuration],
+      ['Likes', o.likes], ['Subscribers gained', o.subscribersGained], ['Subscribers lost', o.subscribersLost]
+    ].map(([label, value]) => `<div class="metric-card"><span>${esc(label)}</span><strong>${youtubeMetric(value)}</strong></div>`).join('');
+    const videoRows = (data.videos || []).map((row) => `<tr><td><b>${esc(row.title || row.video || 'Unavailable video')}</b>${row.title ? `<div class="meta youtube-video-id">${esc(row.video)}</div>` : ''}</td><td>${youtubeMetric(row.views)}</td><td>${youtubeMetric(row.likes)}</td><td>${youtubeMetric(row.estimatedMinutesWatched)}</td></tr>`).join('');
+    return `<section class="youtube-section card">
+      <div class="youtube-heading"><div class="youtube-channel">${status.channel.thumbnailUrl ? `<img src="${esc(status.channel.thumbnailUrl)}" alt="">` : ''}<div><h2>YouTube analytics</h2><p class="meta">${esc(data.channel.title)} · ${esc(data.range.startDate)}–${esc(data.range.endDate)} · Google-reported data</p></div></div><button class="link danger" onclick="disconnectYouTube()">Disconnect</button></div>
+      <div class="metric-grid youtube-metrics">${metrics}</div>
+      <div class="youtube-breakdown"><div><h3>Top traffic sources</h3>${youtubeRows(data.trafficSources, 'insightTrafficSourceType', 'views')}</div><div><h3>Top countries</h3>${youtubeRows(data.geography, 'country', 'views')}</div></div>
+      <h3>Top videos</h3>${videoRows ? `<div class="table-scroll"><table class="analytics-table youtube-table"><thead><tr><th>Video</th><th>Views</th><th>Likes</th><th>Watch time (min)</th></tr></thead><tbody>${videoRows}</tbody></table></div>` : '<p class="meta">No video performance data is available for this period.</p>'}
+    </section>`;
+}
+
+async function connectYouTube() {
+    try {
+        const { authorizationUrl } = await api.startYouTubeConnect();
+        location.assign(authorizationUrl);
+    } catch (err) { fail(err); }
+}
+
+async function disconnectYouTube() {
+    if (!confirm('Disconnect YouTube? This removes the saved Google permission and token.')) return;
+    try {
+        await api.disconnectYouTube();
+        state.notice = 'YouTube channel disconnected.';
+        shownPage = null;
+        render();
+    } catch (err) { fail(err); }
 }
 
 function setAnalyticsRange(range) { state.analyticsRange = range; shownPage = null; render(); }
@@ -728,7 +846,661 @@ function profileView(u) {
     </div>
     </div>`;
 }
-syncStateFromLocation();
-addEventListener('popstate', () => { syncStateFromLocation(); shownPage = null; render(); });
-render();
 
+const PICO8_TEST_EMBED = 'https://www.lexaloffle.com/bbs/widget.php?pid=sotunukino-0';
+const PICO8_DOWNLOAD_URL = 'https://www.lexaloffle.com/pico-8.php';
+
+function pico8GameDevView() {
+    return `
+    <section class="pico8-page">
+      <header class="pico8-hero">
+        <div>
+          <span class="pico8-kicker">PLAYABLE POST PROTOTYPE</span>
+          <h1>PICO-8 games, right in the app.</h1>
+          <p>Games stay paused until someone presses play. Creators export their cartridge with PICO-8, then publish its Lexaloffle embed as a post.</p>
+        </div>
+        <a class="pico8-cta" href="${PICO8_DOWNLOAD_URL}" target="_blank" rel="noopener noreferrer">Get PICO-8 ↗</a>
+      </header>
+
+      <article class="card pico8-post">
+        <header class="pico8-post-meta">
+          <span class="avatar">P8</span>
+          <div>
+            <strong>PICO-8 test cartridge</strong>
+            <div class="meta">Playable game post · hosted by Lexaloffle</div>
+          </div>
+        </header>
+        <div class="pico8-player-shell">
+          <div class="pico8-embed-wrap">
+            <iframe
+              class="pico8-embed"
+              src="${PICO8_TEST_EMBED}"
+              title="PICO-8 test cartridge"
+              allow="autoplay; fullscreen; gamepad"
+              sandbox="allow-scripts allow-same-origin allow-pointer-lock"
+              referrerpolicy="strict-origin-when-cross-origin"
+              scrolling="no"
+              allowfullscreen></iframe>
+          </div>
+        </div>
+        <footer class="pico8-post-footer">
+          <span>⌨ Click inside the game to capture keyboard controls.</span>
+          <span>Gamepad supported by the embedded player.</span>
+        </footer>
+      </article>
+
+      <section class="card pico8-publish-note">
+        <div>
+          <span class="pico8-kicker">FOR CREATORS</span>
+          <h2>Build in PICO-8. Post here.</h2>
+        </div>
+        <p>The app only needs the exported cartridge's Lexaloffle widget URL. The game engine, editor, and cartridge limits remain PICO-8's responsibility.</p>
+      </section>
+    </section>`;
+}
+
+// Legacy game workshop code is retained temporarily for draft compatibility, but is no longer mounted or reachable.
+const GAME_MAX_LINES = 128;
+const GAME_MAX_CHARS = 6000;
+const GAME_MAX_CUSTOM_PIXELS = 16 * 16 * 8;
+const GAME_PALETTE = ['#000000','#1d2b53','#7e2553','#008751','#ab5236','#5f574f','#c2c3c7','#fff1e8','#ff004d','#ffa300','#ffec27','#00e436','#29adff','#83769c','#ff77a8','#ffccaa'];
+const GAME_STARTER = `// TINY QUEST — a complete pocket platformer
+const level = [
+  '................................................................',
+  '................................................................',
+  '............................................................G...',
+  '......................C.................................C.......',
+  '...........###..................###.............................',
+  '.....C.................................C...................###..',
+  '...####...........C.......####........####.......C..............',
+  '.........................................................###....',
+  '........#####........................................K..........',
+  '.....................####.........C.......####..................',
+  '................................................................',
+  '#####......#####...........#####.......#####......#####.........',
+  '................................................................',
+  '################################################################',
+  '################################################################',
+  '################################################################'
+]
+
+const player = body(20, 80, 8, 8)
+const slimes = [enemy(145, 70), enemy(274, 70), enemy(390, 70)]
+let score = 0
+let hearts = 3
+let hasKey = false
+let hurt = 0
+let won = false
+
+function enemy(x, y) {
+  const e = body(x, y, 10, 8)
+  e.dir = -1
+  e.alive = true
+  e.startX = x
+  e.startY = y
+  return e
+}
+
+function init() {
+  tilemap(level, {
+    '#': { sprite: 'tile_grass', solid: true },
+    'C': { sprite: 'tile_metal' },
+    'K': { sprite: 'tile_wood' },
+    'G': { sprite: 'tile_cloud' }
+  })
+}
+
+function update() {
+  if (won) return
+  player.vx = axis('left', 'right') * 1.2
+  if (pressed('a') && player.onGround) player.vy = -3.4
+  physics(player, { gravity: .18, maxFall: 3.5 })
+  follow(player, 42, 0, .12)
+
+  const hit = collect(player, 'C')
+  if (hit) score += hit.length
+  if (collect(player, 'K').length) hasKey = true
+  if (hasKey && collect(player, 'G').length) won = true
+  if (hurt) hurt--
+
+  for (const slime of slimes) {
+    if (!slime.alive) continue
+    slime.vx = slime.dir * .35
+    physics(slime, { gravity: .18, maxFall: 3 })
+    const ahead = slime.x + (slime.dir < 0 ? -1 : slime.w + 1)
+    if (solidAt(ahead, slime.y + 3) || !solidAt(ahead, slime.y + slime.h + 2)) slime.dir *= -1
+    if (overlap(player, slime) && !hurt) {
+      if (player.vy > 0 && player.y + player.h < slime.y + 6) {
+        slime.alive = false
+        player.vy = -2.4
+        score += 5
+      } else {
+        hearts--
+        hurt = 60
+        resetBody(player, Math.max(8, player.x - 20), 70)
+      }
+    }
+  }
+  if (player.y > 140 || hearts < 1) restart()
+}
+
+function restart() {
+  hearts = 3
+  score = Math.max(0, score - 5)
+  resetBody(player, 20, 80)
+  for (const slime of slimes) {
+    resetBody(slime, slime.startX, slime.startY)
+    slime.alive = true
+  }
+}
+
+function draw() {
+  cls('#29adff')
+  drawMap()
+  for (const slime of slimes) if (slime.alive) {
+    rect(slime.x, slime.y + 2, slime.w, slime.h - 2, '#00e436')
+    rect(slime.x + 2, slime.y + 3, 1, 1, '#1d2b53')
+    rect(slime.x + 7, slime.y + 3, 1, 1, '#1d2b53')
+  }
+  if (!hurt || Math.floor(hurt / 5) % 2) {
+    sprite('tile_dirt', player.x, player.y, player.vx < 0)
+  }
+  screenRect(3, 3, 83, 12, '#1d2b53')
+  screenText('COINS ' + score, 6, 5, '#ffec27')
+  screenText('HP ' + hearts, 50, 5, '#ff77a8')
+  if (hasKey) screenText('KEY', 70, 5, '#ffec27')
+  if (won) {
+    screenRect(19, 46, 90, 30, '#1d2b53')
+    screenText('TINY QUEST CLEAR!', 31, 54, '#ffec27')
+    screenText('SCORE ' + score, 47, 65, '#fff1e8')
+  }
+}`;
+
+let gamePixels = Array(256).fill('');
+let gameSpriteSize = 16;
+let gameColor = '#ff004d';
+let gameDrawing = false;
+let gamePixelHistory = [];
+let gameRuntimeUrl = null;
+let tilemapDrawing = false;
+let selectedTileName = null;
+let tilemapHistory = [];
+let devTileDrawing = false;
+let devTilePixels = Array(64).fill('.');
+let devTileColor = 'b';
+let editingDevTile = null;
+let devTileHistory = [];
+
+const TILE_SYMBOLS = ['#','D','B','S','W','~','^','_','M','X'];
+const NON_SOLID_TILES = new Set(['tile_water','tile_cloud']);
+
+function blankGameDraft() {
+    return { code: GAME_STARTER, sprites: [], activeSprite: null, tilemap: null, devTiles: {} };
+}
+
+function loadGameDraft() {
+    if (state.gameDraft) return state.gameDraft;
+    try {
+        const saved = JSON.parse(localStorage.getItem('forum-game-draft'));
+        state.gameDraft = saved && typeof saved.code === 'string' && Array.isArray(saved.sprites) ? saved : blankGameDraft();
+    } catch (_) { state.gameDraft = blankGameDraft(); }
+    if (!state.gameDraft.devTiles || Array.isArray(state.gameDraft.devTiles)) state.gameDraft.devTiles = {};
+    state.gameDraft.sprites = state.gameDraft.sprites.map((sprite) => ({ ...sprite, size: sprite.size || Math.sqrt(sprite.pixels.length) || 16 }));
+    if (!state.gameDraft.tilemap) state.gameDraft.tilemap = newTilemapDraft();
+    return state.gameDraft;
+}
+
+function newTilemapDraft() {
+    return {
+        width: 32,
+        height: 16,
+        cells: Array(32 * 16).fill(''),
+        assignments: Object.fromEntries(Object.keys(NATIVE_SPRITES).map((name, i) => [name, TILE_SYMBOLS[i]]))
+    };
+}
+
+function isDeveloperAccount() { return state.user?.isDeveloper === true; }
+function availableTiles() {
+    const customTiles = Object.fromEntries(Object.entries(loadGameDraft().devTiles).filter(([name]) => !NATIVE_SPRITES[name]));
+    return { ...NATIVE_SPRITES, ...(state.nativeTileOverrides || {}), ...customTiles };
+}
+async function migrateLocalNativeTileEdits() {
+    const draft = loadGameDraft();
+    const localOverrides = Object.entries(draft.devTiles).filter(([name]) => NATIVE_SPRITES[name]);
+    if (!localOverrides.length) return;
+    for (const [name, rows] of localOverrides) {
+        await api.saveNativeTile(name, rows);
+        state.nativeTileOverrides[name] = rows;
+        delete draft.devTiles[name];
+    }
+    saveGameDraft();
+}
+function customPixelUsage(draft = loadGameDraft()) {
+    const spritePixels = draft.sprites.reduce((total, sprite) => total + (sprite.size || 16) ** 2, 0);
+    const customTilePixels = Object.keys(draft.devTiles).filter((name) => !NATIVE_SPRITES[name]).length * 64;
+    return spritePixels + customTilePixels;
+}
+function pixelBudgetLabel() { return `${customPixelUsage()} / ${GAME_MAX_CUSTOM_PIXELS} custom pixels`; }
+
+function gameDevView() {
+    const draft = loadGameDraft();
+    return `<section class="game-workshop">
+      <div class="game-heading">
+        <div><span class="game-kicker">EXPERIMENTAL POST TYPE</span><h1>Tiny Game Lab</h1><p>Make a playable 128 × 128 game with a pocket-sized API.</p></div>
+          <div class="game-actions"><span id="gameSaveState" class="meta">Draft saved locally</span><button onclick="loadPlatformerDemo()">Load platformer</button><button onclick="resetGameDraft()">Reset</button><button class="primary game-play" onclick="runGame()">▶ Play</button></div>
+      </div>
+      <div class="game-limits" aria-label="Game limits">
+        <span><b>128</b> lines max</span><span><b>6 KB</b> code max</span><span><b>2,048</b> custom pixels</span><span><b>4 / 8 / 16</b> sprite sizes</span>
+      </div>
+      <div class="game-grid">
+        <div class="game-panel code-panel">
+          <div class="game-panel-title"><span>CODE.JS</span><span id="gameCodeCount">0 / ${GAME_MAX_LINES} lines</span></div>
+          <div class="code-wrap"><pre id="gameLineNumbers" aria-hidden="true"></pre><textarea id="gameCode" spellcheck="false" maxlength="${GAME_MAX_CHARS}" oninput="updateGameCode()" onscroll="syncGameCodeScroll()">${esc(draft.code)}</textarea></div>
+          <div class="game-api"><b>Draw</b><code>cls</code><code>rect / circ</code><code>text</code><code>sprite</code><code>drawMap</code><b>Input</b><code>btn / pressed</code><code>axis</code><b>World</b><code>camera / follow</code><code>tilemap</code><code>body / physics</code><code>overlap / collect</code></div>
+        </div>
+        <div class="game-panel preview-panel">
+          <div class="game-panel-title"><span>PREVIEW</span><span>128 × 128</span></div>
+          <div id="gameScreen" class="game-screen-placeholder"><button class="game-big-play" onclick="runGame()" aria-label="Play game">▶</button><span>Click play to run</span></div>
+          <div class="game-controls" aria-label="Game controls">
+            <button onpointerdown="setGameControl('arrowleft',true)" onpointerup="setGameControl('arrowleft',false)" onpointerleave="setGameControl('arrowleft',false)">◀</button>
+            <button onpointerdown="setGameControl('arrowright',true)" onpointerup="setGameControl('arrowright',false)" onpointerleave="setGameControl('arrowright',false)">▶</button>
+            <button class="jump" onpointerdown="setGameControl('z',true)" onpointerup="setGameControl('z',false)" onpointerleave="setGameControl('z',false)">JUMP</button>
+          </div>
+          <p class="game-help">Arrow keys / WASD · Game runs in a sandbox</p>
+          <div id="gameError" class="game-runtime-error" hidden></div>
+        </div>
+        <div class="game-panel asset-panel">
+          <div class="game-panel-title"><span>ASSETS</span><span>Built in, zero bytes</span></div>
+          <p class="game-section-label">NATIVE SPRITES</p>
+          <div class="native-assets">
+            ${Object.keys(availableTiles()).map((name) => `<button class="native-asset" onclick="insertSprite(${js(name)})"><canvas data-native-sprite="${name}" width="16" height="16"></canvas><span>${name.replace('tile_','')}</span></button>`).join('')}
+          </div>
+          <div class="custom-asset-heading"><p class="game-section-label">CUSTOM SPRITES</p><span id="spriteCount">${pixelBudgetLabel()}</span></div>
+          <div id="customSprites" class="custom-sprites"></div>
+          <button class="full" onclick="newGameSprite()">+ New 16 × 16 sprite</button>
+        </div>
+        <div class="game-panel pixel-panel">
+          <div class="game-panel-title"><span>PIXEL EDITOR</span><span id="pixelSpriteName">UNSAVED</span></div>
+          <div class="pixel-editor-layout"><canvas id="pixelCanvas" width="256" height="256" aria-label="16 by 16 pixel editor"></canvas>
+            <div class="pixel-tools"><label>Canvas size<select id="spriteSize" onchange="setGameSpriteSize(Number(this.value))"><option value="4">4 × 4</option><option value="8">8 × 8</option><option value="16" selected>16 × 16</option></select></label><div id="pixelPalette" class="pixel-palette"></div><label class="color-picker-label">Custom color<input id="pixelColor" type="color" value="${gameColor}" onchange="gameColor=this.value;renderPixelPalette()"></label><button onclick="undoGamePixels()">↶ Undo</button><button onclick="clearGameSprite()">Clear</button></div>
+          </div>
+          <div class="row top-gap"><input id="spriteName" type="text" maxlength="12" placeholder="sprite_name"><button class="primary" onclick="saveGameSprite()">Save sprite</button></div>
+          <p class="meta">Click or drag to paint. Right-click to erase.</p>
+        </div>
+      </div>
+      <div class="game-panel tilemap-panel">
+        <div class="game-panel-title"><span>TILEMAP EDITOR</span><span>32 × 16 ASCII LEVEL</span></div>
+        <div class="tilemap-toolbar">
+          <div id="tilemapPalette" class="tilemap-palette"></div>
+          <div class="tilemap-actions"><button onclick="undoTilemap()">↶ Undo</button><button onclick="clearTilemap()">Clear map</button><button class="primary" onclick="insertTilemapCode()">Insert level into code</button></div>
+        </div>
+        <div class="tilemap-scroll"><canvas id="tilemapCanvas" width="512" height="256" aria-label="ASCII tilemap editor"></canvas></div>
+        <div class="tilemap-footer"><span id="tilemapSelection">Selected: empty (.)</span><span>Paint by dragging · Right-click erases · Each character is one 8 × 8 tile</span></div>
+      </div>
+      <div class="game-panel dev-tile-panel">
+        <div class="game-panel-title"><span>CUSTOM TILE CREATOR</span><span id="tilePixelBudget">${pixelBudgetLabel()}</span></div>
+        <div class="dev-access-warning"><b>BUILT-IN EDITING IS DEV-ONLY</b><span>Anyone may create custom tiles; they consume 64 custom pixels each. Editing original built-in tiles requires a server-verified developer account because it affects every game.</span></div>
+        <div class="dev-tile-layout">
+          <canvas id="devTileCanvas" width="256" height="256" aria-label="8 by 8 developer tile editor"></canvas>
+          <div class="dev-tile-tools"><div id="devTilePalette" class="pixel-palette"></div><label>Tile name<input id="devTileName" type="text" maxlength="20" placeholder="lava"></label><div class="row"><button onclick="newDevTile()">New</button><button onclick="undoDevTile()">↶ Undo</button><button onclick="clearDevTile()">Clear</button><button class="primary" onclick="saveDevTile()">Save tile</button></div><p class="meta">Saved tiles appear in the ASCII tilemap palette and game runtime immediately.</p></div>
+          <div><p class="game-section-label">NATIVE TILE ARRAYS</p><div id="devTileList" class="dev-tile-list"></div></div>
+        </div>
+        <details class="tile-source"><summary>Generated NATIVE_SPRITES code</summary><textarea id="devTileSource" readonly spellcheck="false"></textarea></details>
+      </div>
+    </section>`;
+}
+
+function mountGameDev() {
+    const code = $('gameCode');
+    if (!code) return;
+    try {
+        updateGameCode(false);
+        renderNativeSprites();
+        renderCustomSprites();
+        renderPixelPalette();
+        mountPixelCanvas();
+        mountTilemapEditor();
+        mountDevTileEditor();
+        renderAssetBudgets();
+    } catch (error) {
+        console.error('Game workshop failed to initialize', error);
+        const message = document.createElement('div');
+        message.className = 'card error game-init-error';
+        message.textContent = `Game workshop failed to initialize: ${error.message}`;
+        $('main').prepend(message);
+    }
+}
+
+function updateGameCode(save = true) {
+    const el = $('gameCode'); if (!el) return;
+    const lines = el.value.split('\n').length;
+    const tooLong = lines > GAME_MAX_LINES || el.value.length > GAME_MAX_CHARS;
+    $('gameCodeCount').textContent = `${lines} / ${GAME_MAX_LINES} lines · ${el.value.length} / ${GAME_MAX_CHARS} chars`;
+    $('gameCodeCount').classList.toggle('over-limit', tooLong);
+    $('gameLineNumbers').textContent = Array.from({length: lines}, (_, i) => i + 1).join('\n');
+    if (save) {
+        loadGameDraft().code = el.value;
+        saveGameDraft();
+    }
+}
+
+function syncGameCodeScroll() { $('gameLineNumbers').scrollTop = $('gameCode').scrollTop; }
+function saveGameDraft() {
+    localStorage.setItem('forum-game-draft', JSON.stringify(loadGameDraft()));
+    const el = $('gameSaveState');
+    if (el) { el.textContent = 'Saved just now'; setTimeout(() => { if (el) el.textContent = 'Draft saved locally'; }, 1200); }
+}
+
+function resetGameDraft() {
+    if (!confirm('Reset your game code and custom sprites?')) return;
+    stopGame(); state.gameDraft = blankGameDraft(); gamePixels = Array(256).fill(''); saveGameDraft(); render();
+}
+
+function loadPlatformerDemo() {
+    const current = $('gameCode')?.value || '';
+    if (current.trim() && current !== GAME_STARTER && !confirm('Replace the current code with the platformer demo?')) return;
+    stopGame(); loadGameDraft().code = GAME_STARTER; saveGameDraft(); render();
+}
+
+const NATIVE_SPRITES = {
+    tile_grass: ['bbbbbbbb','33333333','33433343','33333333','34333433','33343333','43333343','33334333'],
+    tile_dirt: ['44444444','45444454','44454444','54444445','44544444','44444544','45444454','44454444'],
+    tile_brick: ['99999999','94499449','99999999','49944994','99999999','94499449','99999999','49944994'],
+    tile_stone: ['66666666','65555556','65666556','65655556','65556656','65555556','66666666','55555555'],
+    tile_wood: ['44444444','45544554','44544544','44455444','45544554','44544544','44455444','44444444'],
+    tile_water: ['cccccccc','cdddccdd','dddddddd','ddccddcc','cccccccc','cdddccdd','dddddddd','ddccddcc'],
+    tile_spikes: ['........','........','........','........','...6....','.6.6.6..','6666666.','55555555'],
+    tile_cloud: ['........','........','..777...','.77777..','7777777.','........','........','........'],
+    tile_moss: ['bbbbbbbb','3b3b33b3','33333333','56556655','65665566','56655665','65566556','56655665'],
+    tile_metal: ['66666666','65555556','65cccc56','65c66c56','65c66c56','65cccc56','65555556','66666666']
+};
+
+function drawSpriteData(ctx, rows, scale = 1) {
+    ctx.clearRect(0, 0, 16 * scale, 16 * scale);
+    rows.forEach((row, y) => [...row].forEach((v, x) => { if (v !== '.') { ctx.fillStyle = GAME_PALETTE[parseInt(v, 16)]; ctx.fillRect(x * scale, y * scale, scale, scale); } }));
+}
+function renderNativeSprites() { document.querySelectorAll('[data-native-sprite]').forEach((c) => drawSpriteData(c.getContext('2d'), availableTiles()[c.dataset.nativeSprite], 2)); }
+function insertSprite(name) { const el = $('gameCode'); const text = `sprite('${name}', 56, 56)`; el.setRangeText(text, el.selectionStart, el.selectionEnd, 'end'); el.focus(); updateGameCode(); }
+
+function renderPixelPalette() {
+    const el = $('pixelPalette'); if (!el) return;
+    el.innerHTML = GAME_PALETTE.map((c) => `<button style="--swatch:${c}" class="pixel-swatch ${gameColor === c ? 'selected' : ''}" onclick="gameColor='${c}';renderPixelPalette()" aria-label="Use ${c}"></button>`).join('');
+}
+function mountPixelCanvas() {
+    const c = $('pixelCanvas'); if (!c) return;
+    $('spriteSize').value = String(gameSpriteSize);
+    c.oncontextmenu = (e) => e.preventDefault();
+    const paint = (e) => { const r=c.getBoundingClientRect(),px=Math.floor((e.clientX-r.left)*gameSpriteSize/r.width),py=Math.floor((e.clientY-r.top)*gameSpriteSize/r.height);gamePixels[py*gameSpriteSize+px]=e.buttons===2||e.button===2?'':gameColor;drawPixelCanvas(); };
+    c.onpointerdown = (e) => { gamePixelHistory.push([...gamePixels]);if(gamePixelHistory.length>50)gamePixelHistory.shift();gameDrawing=true;c.setPointerCapture(e.pointerId);paint(e); };
+    c.onpointermove = (e) => { if (gameDrawing) paint(e); };
+    c.onpointerup = () => { gameDrawing = false; };
+    drawPixelCanvas();
+}
+function drawPixelCanvas() {
+    const c = $('pixelCanvas'); if (!c) return; const ctx = c.getContext('2d');
+    const cell=256/gameSpriteSize;
+    ctx.clearRect(0,0,256,256); ctx.fillStyle='#101116'; ctx.fillRect(0,0,256,256);
+    gamePixels.forEach((color,i) => { if (color) { ctx.fillStyle=color;ctx.fillRect((i%gameSpriteSize)*cell,Math.floor(i/gameSpriteSize)*cell,cell,cell); } });
+    ctx.strokeStyle='rgba(255,255,255,.08)'; ctx.lineWidth=1;
+    for(let i=0;i<=gameSpriteSize;i++){ctx.beginPath();ctx.moveTo(i*cell+.5,0);ctx.lineTo(i*cell+.5,256);ctx.stroke();ctx.beginPath();ctx.moveTo(0,i*cell+.5);ctx.lineTo(256,i*cell+.5);ctx.stroke();}
+}
+function setGameSpriteSize(size){if(![4,8,16].includes(size)||size===gameSpriteSize)return;if(gamePixels.some(Boolean)&&!confirm('Changing size clears the current canvas.')){$('spriteSize').value=String(gameSpriteSize);return;}gamePixelHistory.push([...gamePixels]);gameSpriteSize=size;gamePixels=Array(size*size).fill('');drawPixelCanvas();}
+function undoGamePixels(){const previous=gamePixelHistory.pop();if(!previous)return;gamePixels=previous;const size=Math.sqrt(previous.length);if([4,8,16].includes(size)){gameSpriteSize=size;$('spriteSize').value=String(size);}drawPixelCanvas();}
+function clearGameSprite() { gamePixelHistory.push([...gamePixels]);gamePixels=Array(gameSpriteSize*gameSpriteSize).fill('');drawPixelCanvas(); }
+function newGameSprite() { loadGameDraft().activeSprite=null;gameSpriteSize=16;gamePixels=Array(256).fill('');gamePixelHistory=[];$('spriteName').value='';$('spriteSize').value='16';$('pixelSpriteName').textContent='UNSAVED';drawPixelCanvas(); }
+function editGameSprite(index) { const s=loadGameDraft().sprites[index];if(!s)return;loadGameDraft().activeSprite=index;gameSpriteSize=s.size||16;gamePixels=[...s.pixels];gamePixelHistory=[];$('spriteName').value=s.name;$('spriteSize').value=String(gameSpriteSize);$('pixelSpriteName').textContent=s.name.toUpperCase();drawPixelCanvas(); }
+function saveGameSprite() {
+    const draft=loadGameDraft(), active=draft.activeSprite, name=$('spriteName').value.trim().toLowerCase().replace(/[^a-z0-9_]/g,'_');
+    if(!name) return alert('Give your sprite a name.');
+    const oldPixels=active==null?0:(draft.sprites[active].size||16)**2;
+    if(customPixelUsage(draft)-oldPixels+gameSpriteSize**2>GAME_MAX_CUSTOM_PIXELS)return alert(`This exceeds the ${GAME_MAX_CUSTOM_PIXELS}-pixel custom asset budget.`);
+    const existing=draft.sprites.findIndex((s,i)=>s.name===name && i!==active); if(existing>=0) return alert('Sprite names must be unique.');
+    const sprite={name,size:gameSpriteSize,pixels:[...gamePixels]};if(active==null){draft.sprites.push(sprite);draft.activeSprite=draft.sprites.length-1;}else draft.sprites[active]=sprite;
+    $('pixelSpriteName').textContent=name.toUpperCase();saveGameDraft();renderCustomSprites();renderAssetBudgets();
+}
+function deleteGameSprite(index) { const d=loadGameDraft();d.sprites.splice(index,1);d.activeSprite=null;saveGameDraft();newGameSprite();renderCustomSprites();renderAssetBudgets(); }
+function renderCustomSprites() {
+    const el=$('customSprites'); if(!el)return; const d=loadGameDraft();$('spriteCount').textContent=pixelBudgetLabel();
+    el.innerHTML=d.sprites.map((s,i)=>`<div class="custom-sprite"><button onclick="insertSprite(${js(s.name)})" title="Insert ${esc(s.name)} into code"><canvas data-custom-sprite="${i}" width="32" height="32"></canvas><span>${esc(s.name)} · ${s.size||16}×${s.size||16}</span></button><button class="link" onclick="editGameSprite(${i})" aria-label="Edit ${esc(s.name)}" title="Edit sprite">✎</button><button class="link danger" onclick="deleteGameSprite(${i})" aria-label="Delete ${esc(s.name)}" title="Delete sprite">×</button></div>`).join('') || '<p class="meta">No custom sprites yet.</p>';
+    el.querySelectorAll('[data-custom-sprite]').forEach(c=>{const ctx=c.getContext('2d'),s=d.sprites[+c.dataset.customSprite],size=s.size||16,scale=32/size;s.pixels.forEach((color,i)=>{if(color){ctx.fillStyle=color;ctx.fillRect((i%size)*scale,Math.floor(i/size)*scale,scale,scale);}});});
+}
+
+function mountTilemapEditor() {
+    const canvas = $('tilemapCanvas');
+    if (!canvas) return;
+    const map = loadGameDraft().tilemap;
+    if (!selectedTileName || !availableTiles()[selectedTileName]) selectedTileName = Object.keys(availableTiles())[0];
+    renderTilemapPalette();
+    drawTilemapEditor();
+    canvas.oncontextmenu = (event) => event.preventDefault();
+    const paint = (event) => {
+        const bounds = canvas.getBoundingClientRect();
+        const tx = Math.floor((event.clientX - bounds.left) * map.width / bounds.width);
+        const ty = Math.floor((event.clientY - bounds.top) * map.height / bounds.height);
+        if (tx < 0 || ty < 0 || tx >= map.width || ty >= map.height) return;
+        map.cells[ty * map.width + tx] = event.buttons === 2 || event.button === 2 ? '' : selectedTileName;
+        drawTilemapEditor();
+        saveGameDraft();
+    };
+    canvas.onpointerdown = (event) => { tilemapHistory.push([...map.cells]);if(tilemapHistory.length>50)tilemapHistory.shift();tilemapDrawing=true;canvas.setPointerCapture(event.pointerId);paint(event); };
+    canvas.onpointermove = (event) => { if (tilemapDrawing) paint(event); };
+    canvas.onpointerup = () => { tilemapDrawing = false; };
+}
+
+function renderTilemapPalette() {
+    const el = $('tilemapPalette');
+    if (!el) return;
+    const map = loadGameDraft().tilemap;
+    el.innerHTML = `<button class="tile-choice empty ${selectedTileName === null ? 'selected' : ''}" onclick="selectMapTile(null)"><span class="tile-thumb">×</span><span>empty</span><code>.</code></button>` +
+        Object.keys(availableTiles()).map((name) => `<div class="tile-choice ${selectedTileName === name ? 'selected' : ''}">
+          <button onclick="selectMapTile(${js(name)})"><canvas data-map-tile="${name}" width="16" height="16"></canvas><span>${name.replace('tile_','')}</span></button>
+          <input value="${esc(map.assignments[name] || '')}" maxlength="1" aria-label="ASCII character for ${esc(name)}" onchange="assignTileCharacter(${js(name)},this.value)">
+        </div>`).join('');
+    el.querySelectorAll('[data-map-tile]').forEach((canvas) => drawSpriteData(canvas.getContext('2d'), availableTiles()[canvas.dataset.mapTile], 2));
+    const symbol = selectedTileName ? map.assignments[selectedTileName] : '.';
+    $('tilemapSelection').textContent = `Selected: ${selectedTileName ? selectedTileName.replace('tile_','') : 'empty'} (${symbol || '?'})`;
+}
+
+function selectMapTile(name) { selectedTileName = name; renderTilemapPalette(); }
+function assignTileCharacter(name, value) {
+    const map = loadGameDraft().tilemap;
+    let symbol = [...String(value || '')][0] || '';
+    if (symbol === '.' || symbol === "'" || symbol === '\\') { alert('Choose a character other than dot, quote, or backslash.'); return renderTilemapPalette(); }
+    for (const [other, assigned] of Object.entries(map.assignments)) if (other !== name && assigned === symbol) map.assignments[other] = '';
+    map.assignments[name] = symbol;
+    saveGameDraft(); renderTilemapPalette();
+}
+
+function drawTilemapEditor() {
+    const canvas = $('tilemapCanvas'); if (!canvas) return;
+    const map = loadGameDraft().tilemap, ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#101116'; ctx.fillRect(0,0,canvas.width,canvas.height);
+    ctx.strokeStyle = 'rgba(255,255,255,.06)'; ctx.lineWidth = 1;
+    for(let i=0;i<=map.width;i++){ctx.beginPath();ctx.moveTo(i*16,0);ctx.lineTo(i*16,canvas.height);ctx.stroke();}
+    for(let i=0;i<=map.height;i++){ctx.beginPath();ctx.moveTo(0,i*16);ctx.lineTo(canvas.width,i*16);ctx.stroke();}
+    map.cells.forEach((name, index) => {
+        if (!name || !availableTiles()[name]) return;
+        const tx = index % map.width, ty = Math.floor(index / map.width);
+        drawTileAt(ctx, availableTiles()[name], tx * 16, ty * 16, 2);
+    });
+}
+
+function drawTileAt(ctx, rows, x, y, scale) {
+    rows.forEach((row, py) => [...row].forEach((value, px) => {
+        if (value !== '.') { ctx.fillStyle = GAME_PALETTE[parseInt(value,16)]; ctx.fillRect(x+px*scale,y+py*scale,scale,scale); }
+    }));
+}
+
+function clearTilemap() {
+    if (!confirm('Clear every tile from this map?')) return;
+    tilemapHistory.push([...loadGameDraft().tilemap.cells]);loadGameDraft().tilemap.cells.fill('');saveGameDraft();drawTilemapEditor();
+}
+function undoTilemap(){const previous=tilemapHistory.pop();if(!previous)return;loadGameDraft().tilemap.cells=previous;saveGameDraft();drawTilemapEditor();}
+
+function replaceFunctionCall(source, functionName, replacement) {
+    const start = source.indexOf(functionName + '(');
+    if (start < 0) return null;
+    let depth = 0, quote = '', escaped = false;
+    for (let i = start + functionName.length; i < source.length; i++) {
+        const ch = source[i];
+        if (quote) { if (escaped) escaped=false; else if (ch==='\\') escaped=true; else if (ch===quote) quote=''; continue; }
+        if (ch==='"' || ch==="'" || ch==='`') { quote=ch; continue; }
+        if (ch==='(') depth++;
+        if (ch===')' && --depth===0) return source.slice(0,start)+replacement+source.slice(i+1);
+    }
+    return null;
+}
+
+function insertTilemapCode() {
+    const map = loadGameDraft().tilemap, symbols = map.assignments;
+    const rows = Array.from({length: map.height}, (_, y) => Array.from({length: map.width}, (_, x) => symbols[map.cells[y*map.width+x]] || '.').join(''));
+    const levelCode = `const level = [\n${rows.map(row => `  '${row}'`).join(',\n')}\n]`;
+    const used = [...new Set(map.cells.filter(Boolean))];
+    const legendLines = used.map((name) => {
+        const symbol = symbols[name];
+        return symbol ? `    '${symbol}': { sprite: '${name}', solid: ${!NON_SOLID_TILES.has(name)} }` : null;
+    }).filter(Boolean);
+    const tilemapCall = `tilemap(level, {\n${legendLines.join(',\n')}\n  })`;
+    let code = $('gameCode').value;
+    const levelPattern = /const\s+level\s*=\s*\[[\s\S]*?\n\s*\]/;
+    code = levelPattern.test(code) ? code.replace(levelPattern, levelCode) : levelCode + '\n\n' + code;
+    const replaced = replaceFunctionCall(code, 'tilemap', tilemapCall);
+    if (replaced) code = replaced;
+    else if (/function\s+init\s*\(\s*\)\s*\{/.test(code)) code = code.replace(/function\s+init\s*\(\s*\)\s*\{/, (match) => match + '\n  ' + tilemapCall);
+    else code += `\n\nfunction init() {\n  ${tilemapCall}\n}`;
+    $('gameCode').value = code;
+    updateGameCode();
+    $('gameCode').scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+// DEV-ACCOUNT TODO: replace local persistence here with a server-authorized tile-library
+// endpoint. The server must verify a developer role; hiding this panel in the client is not security.
+function mountDevTileEditor() {
+    const canvas = $('devTileCanvas'); if (!canvas) return;
+    renderDevTilePalette(); renderDevTileList(); drawDevTileEditor();
+    canvas.oncontextmenu = (event) => event.preventDefault();
+    const paint = (event) => {
+        const bounds=canvas.getBoundingClientRect(),px=Math.floor((event.clientX-bounds.left)*8/bounds.width),py=Math.floor((event.clientY-bounds.top)*8/bounds.height);
+        if(px<0||py<0||px>7||py>7)return;
+        devTilePixels[py*8+px]=event.buttons===2||event.button===2?'.':devTileColor;
+        drawDevTileEditor();
+    };
+    canvas.onpointerdown=(event)=>{devTileHistory.push([...devTilePixels]);if(devTileHistory.length>50)devTileHistory.shift();devTileDrawing=true;canvas.setPointerCapture(event.pointerId);paint(event);};
+    canvas.onpointermove=(event)=>{if(devTileDrawing)paint(event);};
+    canvas.onpointerup=()=>{devTileDrawing=false;};
+}
+
+function renderDevTilePalette() {
+    const el=$('devTilePalette');if(!el)return;
+    el.innerHTML=GAME_PALETTE.map((color,index)=>{const key=index.toString(16);return `<button style="--swatch:${color}" class="pixel-swatch ${devTileColor===key?'selected':''}" onclick="devTileColor='${key}';renderDevTilePalette()" aria-label="Use ${color}"></button>`;}).join('');
+}
+function drawDevTileEditor() {
+    const canvas=$('devTileCanvas');if(!canvas)return;const ctx=canvas.getContext('2d');
+    ctx.fillStyle='#101116';ctx.fillRect(0,0,256,256);
+    devTilePixels.forEach((value,index)=>{if(value!=='.'){ctx.fillStyle=GAME_PALETTE[parseInt(value,16)];ctx.fillRect((index%8)*32,Math.floor(index/8)*32,32,32);}});
+    ctx.strokeStyle='rgba(255,255,255,.1)';ctx.lineWidth=1;
+    for(let i=0;i<=8;i++){ctx.beginPath();ctx.moveTo(i*32,0);ctx.lineTo(i*32,256);ctx.stroke();ctx.beginPath();ctx.moveTo(0,i*32);ctx.lineTo(256,i*32);ctx.stroke();}
+}
+function newDevTile(){editingDevTile=null;devTilePixels=Array(64).fill('.');devTileHistory=[];if($('devTileName'))$('devTileName').value='';drawDevTileEditor();}
+function undoDevTile(){const previous=devTileHistory.pop();if(previous){devTilePixels=previous;drawDevTileEditor();}}
+function clearDevTile(){devTileHistory.push([...devTilePixels]);devTilePixels=Array(64).fill('.');drawDevTileEditor();}
+function editDevTile(name){const builtIn=!!NATIVE_SPRITES[name];if(builtIn&&!isDeveloperAccount())return alert('Editing original tiles requires a verified developer account.');const rows=availableTiles()[name];if(!rows)return;editingDevTile=name;devTilePixels=rows.flatMap(row=>[...row]);devTileHistory=[];$('devTileName').value=name.replace(/^tile_/,'');drawDevTileEditor();}
+async function saveDevTile(){
+    const draft=loadGameDraft(),raw=$('devTileName').value.trim().toLowerCase().replace(/[^a-z0-9_]/g,'_').replace(/^_+|_+$/g,'');
+    if(!raw)return alert('Give the tile a name.');
+    const name='tile_'+raw;
+    const editingBuiltIn=!!NATIVE_SPRITES[editingDevTile],targetBuiltIn=!!NATIVE_SPRITES[name];
+    if((editingBuiltIn||targetBuiltIn)&&!isDeveloperAccount())return alert('Editing original tiles requires a verified developer account. Choose a new custom tile name instead.');
+    if(draft.devTiles[name]&&editingDevTile!==name)return alert('A custom tile already uses that name.');
+    const editingCustom=editingDevTile&&!NATIVE_SPRITES[editingDevTile];
+    const projected=customPixelUsage(draft)-(editingCustom?64:0)+(targetBuiltIn?0:64);
+    if(projected>GAME_MAX_CUSTOM_PIXELS)return alert(`This exceeds the ${GAME_MAX_CUSTOM_PIXELS}-pixel custom asset budget.`);
+    if(editingDevTile&&editingDevTile!==name&&!NATIVE_SPRITES[editingDevTile]){delete draft.devTiles[editingDevTile];delete draft.tilemap.assignments[editingDevTile];draft.tilemap.cells=draft.tilemap.cells.map(cell=>cell===editingDevTile?name:cell);}
+    const rows=Array.from({length:8},(_,y)=>devTilePixels.slice(y*8,y*8+8).join(''));
+    if(targetBuiltIn){
+        try { await api.saveNativeTile(name,rows); }
+        catch(error){ return alert(`Could not save the built-in tile: ${error.message}`); }
+        state.nativeTileOverrides[name]=rows;
+        delete draft.devTiles[name];
+    } else draft.devTiles[name]=rows;
+    if(!draft.tilemap.assignments[name]){const used=new Set(Object.values(draft.tilemap.assignments));draft.tilemap.assignments[name]=[...'123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ@$%&+=?'].find(ch=>!used.has(ch))||'';}
+    editingDevTile=name;saveGameDraft();renderDevTileList();renderTilemapPalette();renderNativeSprites();drawTilemapEditor();renderAssetBudgets();
+}
+async function deleteDevTile(name){
+    const builtIn=!!NATIVE_SPRITES[name],action=builtIn?'Reset':'Delete';
+    if(!confirm(`${action} ${name.replace('tile_','')}?`))return;
+    const draft=loadGameDraft();
+    if(builtIn){try{await api.resetNativeTile(name);}catch(error){return alert(`Could not reset the built-in tile: ${error.message}`);}delete state.nativeTileOverrides[name];}
+    delete draft.devTiles[name];
+    if(!builtIn){delete draft.tilemap.assignments[name];draft.tilemap.cells=draft.tilemap.cells.map(cell=>cell===name?'':cell);if(selectedTileName===name)selectedTileName=null;}
+    if(editingDevTile===name)newDevTile();saveGameDraft();renderDevTileList();renderTilemapPalette();renderNativeSprites();drawTilemapEditor();renderAssetBudgets();
+}
+function renderDevTileList(){
+    const el=$('devTileList');if(!el)return;const draft=loadGameDraft(),entries=Object.entries(availableTiles());
+    el.innerHTML=entries.map(([name])=>{const builtIn=!!NATIVE_SPRITES[name],overridden=builtIn?!!state.nativeTileOverrides?.[name]:!!draft.devTiles[name],locked=builtIn&&!isDeveloperAccount();return `<div class="dev-tile-item ${overridden?'overridden':''} ${locked?'locked':''}"><button onclick="editDevTile(${js(name)})" ${locked?'disabled':''}><canvas data-dev-tile="${name}" width="32" height="32"></canvas><span>${esc(name.replace('tile_',''))}</span><small>${builtIn?(locked?'built-in · dev only':overridden?'built-in · edited':'built-in'):'custom · 64 px'}</small></button>${(overridden||!builtIn)&&!locked?`<button class="link danger" onclick="deleteDevTile(${js(name)})" aria-label="${builtIn?'Reset':'Delete'} ${esc(name)}">${builtIn?'↺':'×'}</button>`:''}</div>`;}).join('');
+    el.querySelectorAll('[data-dev-tile]').forEach(canvas=>drawSpriteData(canvas.getContext('2d'),availableTiles()[canvas.dataset.devTile],4));
+    const source=$('devTileSource');if(source)source.value='const NATIVE_SPRITES = '+JSON.stringify(availableTiles(),null,2).replace(/\n\s{6}/g,' ');
+}
+function renderAssetBudgets(){const label=pixelBudgetLabel();if($('spriteCount'))$('spriteCount').textContent=label;if($('tilePixelBudget'))$('tilePixelBudget').textContent=label;}
+
+function stopGame() { if(gameRuntimeUrl){URL.revokeObjectURL(gameRuntimeUrl);gameRuntimeUrl=null;} }
+function runGame() {
+    const code=$('gameCode').value, lines=code.split('\n').length, error=$('gameError');
+    if(lines>GAME_MAX_LINES || code.length>GAME_MAX_CHARS){error.hidden=false;error.textContent='Game exceeds the code limit. Trim it before playing.';return;}
+    stopGame();error.hidden=true;const sprites=Object.fromEntries(loadGameDraft().sprites.map(s=>[s.name,{pixels:s.pixels,size:s.size||16}]));const runtimeTiles=availableTiles();
+    const gameApi = `
+const previousKeys = {}, cam = { x: 0, y: 0 };
+let mapRows = [], mapLegend = {}, mapTileSize = 8;
+const keyNames = n => ({left:['arrowleft','a'],right:['arrowright','d'],up:['arrowup','w'],down:['arrowdown','s'],a:['z',' '],b:['x']}[n] || [n]);
+function btn(n) { return keyNames(n).some(k => keys[k]); }
+function pressed(n) { return keyNames(n).some(k => keys[k] && !previousKeys[k]); }
+function axis(negative, positive) { return (btn(positive) ? 1 : 0) - (btn(negative) ? 1 : 0); }
+function camera(a=0,b=0) { cam.x=Math.round(a); cam.y=Math.round(b); }
+function follow(o,anchorX=64,anchorY=64,ease=1) {
+  const maxX=Math.max(0,(mapRows[0]?.length||16)*mapTileSize-128), maxY=Math.max(0,mapRows.length*mapTileSize-128);
+  cam.x=Math.round(Math.max(0,Math.min(maxX,cam.x+(o.x-anchorX-cam.x)*ease)));
+  cam.y=Math.round(Math.max(0,Math.min(maxY,cam.y+(o.y-anchorY-cam.y)*ease)));
+}
+function cls(color='#000') { x.fillStyle=color; x.fillRect(0,0,128,128); }
+function rect(a,b,w,h,color='#fff') { x.fillStyle=color; x.fillRect(Math.round(a-cam.x),Math.round(b-cam.y),Math.round(w),Math.round(h)); }
+function screenRect(a,b,w,h,color='#fff') { x.fillStyle=color; x.fillRect(Math.round(a),Math.round(b),Math.round(w),Math.round(h)); }
+function circ(a,b,r,color='#fff') { a=Math.round(a-cam.x);b=Math.round(b-cam.y);r=Math.round(r);x.fillStyle=color;for(let j=-r;j<=r;j++)for(let i=-r;i<=r;i++)if(i*i+j*j<=r*r)x.fillRect(a+i,b+j,1,1); }
+function drawText(s,a,b,color,world) { a=Math.round(a-(world?cam.x:0));b=Math.round(b-(world?cam.y:0));x.fillStyle=color;[...String(s).toUpperCase()].forEach((ch,n)=>{const g=font[ch];if(g)for(let i=0;i<15;i++)if(g[i]==='1')x.fillRect(a+n*4+i%3,b+Math.floor(i/3),1,1)}); }
+function text(s,a,b,color='#fff') { drawText(s,a,b,color,true); }
+function screenText(s,a,b,color='#fff') { drawText(s,a,b,color,false); }
+function sprite(n,a,b,flip=false) { a=Math.round(a-cam.x);b=Math.round(b-cam.y);const rows=native[n];if(rows){const width=rows[0].length;rows.forEach((row,j)=>[...row].forEach((v,i)=>{if(v!=='.'){x.fillStyle=palette[parseInt(v,16)];x.fillRect(a+(flip?width-1-i:i),b+j,1,1)}}))}else if(custom[n]){const asset=custom[n],size=asset.size||16;asset.pixels.forEach((v,i)=>{if(v){x.fillStyle=v;x.fillRect(a+(flip?size-1-i%size:i%size),b+Math.floor(i/size),1,1)}})}else throw new Error('Unknown sprite: '+n); }
+function screenSprite(n,a,b,flip=false) { const ox=cam.x,oy=cam.y;cam.x=0;cam.y=0;sprite(n,a,b,flip);cam.x=ox;cam.y=oy; }
+function tilemap(rows,legend={},size=8) { mapRows=rows.map(r=>r.split('')); mapLegend=legend; mapTileSize=size; }
+function tile(tx,ty) { return mapRows[ty]?.[tx] || '.'; }
+function solidAt(px,py) { const ch=tile(Math.floor(px/mapTileSize),Math.floor(py/mapTileSize)); return !!mapLegend[ch]?.solid; }
+function drawMap() { const s=mapTileSize,minX=Math.max(0,Math.floor(cam.x/s)),maxX=Math.min(mapRows[0]?.length||0,Math.ceil((cam.x+128)/s)+1),minY=Math.max(0,Math.floor(cam.y/s)),maxY=Math.min(mapRows.length,Math.ceil((cam.y+128)/s)+1);for(let ty=minY;ty<maxY;ty++)for(let tx=minX;tx<maxX;tx++){const def=mapLegend[tile(tx,ty)];if(!def)continue;const px=tx*s,py=ty*s;if(def.color){rect(px,py,s,s,def.color);if(def.top)rect(px,py,s,2,def.top)}if(def.sprite)sprite(def.sprite,px,py);} }
+function body(a,b,w=8,h=8) { return {x:a,y:b,w,h,vx:0,vy:0,onGround:false}; }
+function overlap(a,b) { return a.x<b.x+b.w&&a.x+a.w>b.x&&a.y<b.y+b.h&&a.y+a.h>b.y; }
+function hitsWorld(o) { const left=Math.floor(o.x/mapTileSize),right=Math.floor((o.x+o.w-.01)/mapTileSize),top=Math.floor(o.y/mapTileSize),bottom=Math.floor((o.y+o.h-.01)/mapTileSize);for(let ty=top;ty<=bottom;ty++)for(let tx=left;tx<=right;tx++)if(mapLegend[tile(tx,ty)]?.solid)return true;return false; }
+function moveAxis(o,amount,key) { const steps=Math.max(1,Math.ceil(Math.abs(amount))),step=amount/steps;for(let i=0;i<steps;i++){o[key]+=step;if(hitsWorld(o)){o[key]-=step;if(key==='y'&&amount>0)o.onGround=true;o[key==='x'?'vx':'vy']=0;return false;}}return true; }
+function physics(o,options={}) { for(let i=0;hitsWorld(o)&&i<mapTileSize*2;i++)o.y-=1;o.vy=Math.min(options.maxFall??4,o.vy+(options.gravity??.2));o.onGround=false;moveAxis(o,o.vx,'x');moveAxis(o,o.vy,'y');return o; }
+function resetBody(o,a,b) { o.x=a;o.y=b;o.vx=0;o.vy=0;o.onGround=false;camera(0,0); }
+function collect(o,ch) { const found=[];for(let ty=Math.floor(o.y/mapTileSize);ty<=Math.floor((o.y+o.h-.01)/mapTileSize);ty++)for(let tx=Math.floor(o.x/mapTileSize);tx<=Math.floor((o.x+o.w-.01)/mapTileSize);tx++)if(tile(tx,ty)===ch){found.push({x:tx,y:ty});mapRows[ty][tx]='.';}return found; }
+function rememberKeys() { for(const k in keys) previousKeys[k]=keys[k]; }
+`;
+    const runtime=`<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'"><style>*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;display:grid;place-items:center;background:#050507;overflow:hidden}canvas{width:100%;height:100%;outline:0;image-rendering:pixelated;image-rendering:crisp-edges}#err{position:fixed;inset:auto 5px 5px;max-height:45%;overflow:auto;background:#5b1725;color:#fff;padding:7px;font:6px/1.4 monospace;white-space:pre-wrap}</style><canvas width="128" height="128" tabindex="0" autofocus></canvas><div id="err" hidden></div><script>'use strict';const c=document.querySelector('canvas'),x=c.getContext('2d',{alpha:false}),errorBox=document.querySelector('#err');x.imageSmoothingEnabled=false;c.focus();c.addEventListener('pointerdown',()=>c.focus());const showError=e=>{errorBox.hidden=false;errorBox.textContent=e.stack||e.message||String(e)};const keys={};const eventKey=e=>({ArrowLeft:'arrowleft',ArrowRight:'arrowright',ArrowUp:'arrowup',ArrowDown:'arrowdown',KeyA:'a',KeyD:'d',KeyW:'w',KeyS:'s',KeyZ:'z',KeyX:'x',Space:' '}[e.code]||e.key.toLowerCase());addEventListener('keydown',e=>{keys[eventKey(e)]=1;e.preventDefault()},{capture:true});addEventListener('keyup',e=>{keys[eventKey(e)]=0;e.preventDefault()},{capture:true});addEventListener('blur',()=>{for(const k in keys)keys[k]=0});addEventListener('error',e=>showError(e.error||e.message));addEventListener('unhandledrejection',e=>showError(e.reason));addEventListener('message',e=>{if(e.data?.type==='game-key')keys[e.data.key]=e.data.down});const palette=${JSON.stringify(GAME_PALETTE)},native=${JSON.stringify(runtimeTiles)},custom=${JSON.stringify(sprites)},font={A:'010101111101101',B:'110101110101110',C:'011100100100011',D:'110101101101110',E:'111100110100111',F:'111100110100100',G:'011100101101011',H:'101101111101101',I:'111010010010111',J:'001001001101010',K:'101101110101101',L:'100100100100111',M:'101111111101101',N:'101111111111101',O:'010101101101010',P:'110101110100100',Q:'010101101111011',R:'110101110101101',S:'011100010001110',T:'111010010010010',U:'101101101101111',V:'101101101101010',W:'101101111111101',X:'101101010101101',Y:'101101010010010',Z:'111001010100111',0:'111101101101111',1:'010110010010111',2:'110001111100111',3:'110001011001110',4:'101101111001001',5:'111100110001110',6:'011100111101111',7:'111001010010010',8:'111101111101111',9:'111101111001110','!':'010010010000010','?':'110001010000010','.':'000000000000010',':':'000010000010000','-':'000000111000000','/':'001001010100100'};${gameApi}try{${code.replace(/<\/script/gi,'<\\/script')}\nif(typeof init==='function')init();let last=0,stopped=false;function loop(t){if(stopped)return;try{if(t-last>16){last=t;if(typeof update==='function')update();if(typeof draw==='function')draw();rememberKeys()}}catch(e){stopped=true;showError(e);return}requestAnimationFrame(loop)}requestAnimationFrame(loop)}catch(e){showError(e)}<\/script>`;
+    const blob=new Blob([runtime],{type:'text/html'}); gameRuntimeUrl=URL.createObjectURL(blob); $('gameScreen').outerHTML=`<iframe id="gameScreen" class="game-screen" sandbox="allow-scripts" src="${gameRuntimeUrl}" title="Game preview" tabindex="0"></iframe>`;
+    requestAnimationFrame(() => $('gameScreen')?.focus());
+}
+
+function forwardGameKey(event, down) {
+    if (state.view !== 'gameDev') return;
+    if (event.target?.matches?.('textarea,input')) return;
+    const key = event.key.toLowerCase();
+    if (!['arrowleft','arrowright','arrowup','arrowdown','a','d','w','s','z','x',' '].includes(key)) return;
+    $('gameScreen')?.contentWindow?.postMessage({ type: 'game-key', key, down }, '*');
+    event.preventDefault();
+}
+function setGameControl(key, down) {
+    $('gameScreen')?.contentWindow?.postMessage({ type: 'game-key', key, down }, '*');
+}
+syncStateFromLocation();
+addEventListener('keydown', (event) => forwardGameKey(event, true));
+addEventListener('keyup', (event) => forwardGameKey(event, false));
+addEventListener('popstate', () => { syncStateFromLocation(); shownPage = null; render(); });
+finishGoogleLogin().finally(render);

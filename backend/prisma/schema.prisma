@@ -46,6 +46,7 @@ model User {
   displayName     String                @map("display_name") @db.VarChar(80)
   bio             String?               @db.VarChar(500)
   accountStatus   AccountStatus         @default(active) @map("account_status")
+  isDeveloper     Boolean               @default(false) @map("is_developer")
   avatarMediaId   String?               @map("avatar_media_id") @db.Uuid
   createdAt       DateTime              @default(now()) @map("created_at") @db.Timestamptz
   updatedAt       DateTime              @default(now()) @map("updated_at") @db.Timestamptz
@@ -68,8 +69,89 @@ model User {
   postVoteEvents  PostVoteEvent[]
   following       UserFollow[]          @relation("Follower")
   followers       UserFollow[]          @relation("Followed")
+  nativeTileEdits NativeTileOverride[]  @relation("NativeTileEditor")
+  youtubeConnection YoutubeConnection?
+  youtubeOAuthStates YoutubeOAuthState[]
+  googleIdentity     GoogleIdentity?
+  googleLoginCodes   GoogleLoginCode[]
 
   @@map("users")
+}
+
+model GoogleIdentity {
+  userId    String   @id @map("user_id") @db.Uuid
+  googleSub String   @unique @map("google_sub") @db.VarChar(255)
+  email     String   @db.VarChar(320)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("google_identities")
+}
+
+model GoogleLoginOAuthState {
+  id        String   @id @db.Uuid
+  stateHash String   @unique @map("state_hash") @db.Char(64)
+  expiresAt DateTime @map("expires_at") @db.Timestamptz
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([expiresAt])
+  @@map("google_login_oauth_states")
+}
+
+// A short-lived, single-use handoff from Google's browser callback to the
+// SPA. The site session itself is still returned only from an API response.
+model GoogleLoginCode {
+  id        String   @id @db.Uuid
+  codeHash  String   @unique @map("code_hash") @db.Char(64)
+  userId    String   @map("user_id") @db.Uuid
+  expiresAt DateTime @map("expires_at") @db.Timestamptz
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt])
+  @@map("google_login_codes")
+}
+
+// A single connected creator channel per site account. The refresh token is
+// encrypted by the application before it is stored here.
+model YoutubeConnection {
+  userId                String   @id @map("user_id") @db.Uuid
+  channelId             String   @unique @map("channel_id") @db.VarChar(64)
+  channelTitle          String   @map("channel_title") @db.VarChar(255)
+  channelThumbnailUrl   String?  @map("channel_thumbnail_url")
+  refreshTokenEncrypted String   @map("refresh_token_encrypted")
+  grantedScopes         String   @map("granted_scopes")
+  connectedAt           DateTime @default(now()) @map("connected_at") @db.Timestamptz
+  lastSyncedAt          DateTime? @map("last_synced_at") @db.Timestamptz
+  updatedAt             DateTime @updatedAt @map("updated_at") @db.Timestamptz
+  user                  User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("youtube_connections")
+}
+
+// OAuth state is short lived and single use. Store only its digest so a
+// database read cannot be replayed as an authorization request.
+model YoutubeOAuthState {
+  id        String   @id @db.Uuid
+  stateHash String   @unique @map("state_hash") @db.Char(64)
+  userId    String   @map("user_id") @db.Uuid
+  expiresAt DateTime @map("expires_at") @db.Timestamptz
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("youtube_oauth_states")
+}
+
+model NativeTileOverride {
+  name        String   @id @db.VarChar(40)
+  rows        Json
+  updatedById String   @map("updated_by_id") @db.Uuid
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz
+  updatedBy   User     @relation("NativeTileEditor", fields: [updatedById], references: [id])
+
+  @@map("native_tile_overrides")
 }
 
 model Session {

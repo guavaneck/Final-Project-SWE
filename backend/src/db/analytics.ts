@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { prisma } from "./client.js";
 
-export type AnalyticsRange = 7 | 30 | 90;
+export type AnalyticsRange = 7 | 30 | 90 | "all";
 
 function utcDay(date: Date) {
   return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
@@ -26,8 +26,8 @@ export async function recordPostShare(postId: string, userId: string, at = new D
 
 export async function creatorAnalytics(authorId: string, range: AnalyticsRange, now = new Date()) {
   const endDay = utcDay(now);
-  const start = new Date(endDay);
-  start.setUTCDate(start.getUTCDate() - range + 1);
+  const start = range === "all" ? new Date("2005-02-14T00:00:00.000Z") : new Date(endDay);
+  if (range !== "all") start.setUTCDate(start.getUTCDate() - range + 1);
   const end = new Date(endDay);
   end.setUTCDate(end.getUTCDate() + 1);
 
@@ -44,7 +44,9 @@ export async function creatorAnalytics(authorId: string, range: AnalyticsRange, 
     },
   });
 
-  const days = Array.from({ length: range }, (_, offset) => {
+  // An all-time per-day chart can contain thousands of points and obscures the
+  // data. Totals and post rows remain all-time; day-series charts are omitted.
+  const days = range === "all" ? [] : Array.from({ length: range }, (_, offset) => {
     const date = new Date(start);
     date.setUTCDate(date.getUTCDate() + offset);
     return date.toISOString().slice(0, 10);
@@ -74,8 +76,14 @@ export async function creatorAnalytics(authorId: string, range: AnalyticsRange, 
       point.upvotes = upvotes;
       point.downvotes = downvotes;
     }
-    for (const view of post.views) byDay.get(view.createdAt.toISOString().slice(0, 10))!.views++;
-    for (const share of post.shares) byDay.get(share.createdAt.toISOString().slice(0, 10))!.shares++;
+    for (const view of post.views) {
+      const point = byDay.get(view.createdAt.toISOString().slice(0, 10));
+      if (point) point.views++;
+    }
+    for (const share of post.shares) {
+      const point = byDay.get(share.createdAt.toISOString().slice(0, 10));
+      if (point) point.shares++;
+    }
     const currentUpvotes = post.votes.filter((vote) => vote.value === 1).length;
     const currentDownvotes = post.votes.filter((vote) => vote.value === -1).length;
     return {
@@ -93,7 +101,7 @@ export async function creatorAnalytics(authorId: string, range: AnalyticsRange, 
   });
 
   return {
-    range: `${range}d`,
+    range: range === "all" ? "all" : `${range}d`,
     start: start.toISOString(),
     end: now.toISOString(),
     totals: resultPosts.reduce((totals, post) => ({

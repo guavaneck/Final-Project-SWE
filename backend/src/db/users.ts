@@ -8,6 +8,7 @@ const publicUser = {
   displayName: true,
   bio: true,
   accountStatus: true,
+  isDeveloper: true,
   avatarMediaId: true,
   createdAt: true,
   updatedAt: true,
@@ -53,7 +54,7 @@ export function getUserCredentials(login: string) {
         { username: { equals: login, mode: "insensitive" } },
       ],
     },
-    select: { id: true, username: true, email: true, displayName: true, passwordHash: true },
+    select: { id: true, username: true, email: true, displayName: true, isDeveloper: true, passwordHash: true },
   });
 }
 
@@ -99,6 +100,7 @@ export function getActiveSessionByTokenHash(tokenHash: string) {
           username: true,
           email: true,
           displayName: true,
+          isDeveloper: true,
           accountStatus: true,
           deletedAt: true,
         },

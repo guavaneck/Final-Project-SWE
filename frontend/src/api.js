@@ -26,7 +26,7 @@ async function request(method, path, body) {
   return data;
 }
 
-const toUser = (u) => ({id: u.id, name: u.username, displayName: u.displayName, email: u.email, bio: '', joined: null});
+const toUser = (u) => ({id: u.id, name: u.username, displayName: u.displayName, email: u.email, isDeveloper: Boolean(u.isDeveloper), bio: '', joined: null});
 
 const toComment = (c) => ({
   id: c.id,
@@ -98,6 +98,12 @@ const api = {
     setToken(data.token);
     return toUser(data.user);
   },
+  startGoogleLogin: () => request('GET', '/auth/google/start'),
+  exchangeGoogleLogin: async (code) => {
+    const data = await request('POST', '/auth/google/exchange', {code});
+    setToken(data.token);
+    return toUser(data.user);
+  },
   logout: async () => {
     try { await request('POST', '/auth/logout'); } finally { setToken(null); }
   },
@@ -143,6 +149,13 @@ const api = {
   recordPostView: (id) => request('POST', `/posts/${id}/view`),
   sharePost: (id) => request('POST', `/posts/${id}/share`),
   getCreatorAnalytics: (range = '30d') => request('GET', `/analytics/creator?range=${encodeURIComponent(range)}`),
+  getYouTubeStatus: () => request('GET', '/youtube/status'),
+  getYouTubeAnalytics: (range = '30d') => request('GET', `/youtube/analytics?range=${encodeURIComponent(range)}`),
+  startYouTubeConnect: () => request('GET', '/youtube/connect'),
+  disconnectYouTube: () => request('DELETE', '/youtube/connection'),
+  listNativeTiles: () => request('GET', '/game-assets/tiles'),
+  saveNativeTile: (name, rows) => request('PUT', `/game-assets/tiles/${encodeURIComponent(name)}`, {rows}),
+  resetNativeTile: (name) => request('DELETE', `/game-assets/tiles/${encodeURIComponent(name)}`),
 
   // Media: declare the file, PUT it to storage, then have the API check it.
   // Rejections (wrong type, too big, failed checks) throw with the API's reason as the message.

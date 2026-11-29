@@ -25,6 +25,7 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
       username: session.user.username,
       email: session.user.email,
       displayName: session.user.displayName,
+      isDeveloper: session.user.isDeveloper,
     },
   };
   next();
