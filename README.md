@@ -70,8 +70,17 @@ Authentication uses opaque 30-day sessions. The raw token is returned once by re
 
 - `POST /api/auth/register` accepts `username`, `email`, `displayName`, `password`, and optional `deviceName`.
 - `POST /api/auth/login` accepts `login` (username or email), `password`, and optional `deviceName`.
-- `GET /api/auth/me` returns the current user.
+- `GET /api/auth/me` returns the current user's profile: `id`, `username`, `email`, `displayName`, `bio`, `createdAt`, and `avatar` (an uploaded image with a temporary `url`, or `null`).
 - `POST /api/auth/logout` revokes the current session.
+
+## Profile settings
+
+These all act on the current user, and the ones that change the profile return it in the same shape as `GET /api/auth/me`.
+
+- `PATCH /api/users/me` accepts any of `username`, `displayName` (1-80 characters), and `bio` (up to 500 characters). Omitted fields stay the same; `null` or `""` clears `bio`. A taken username returns `409`.
+- `PUT /api/users/me/password` accepts `currentPassword` and `newPassword` (8-128 characters). A wrong current password returns `403`. Changing the password logs out every other session; the one making the request stays logged in.
+- `PUT /api/users/me/avatar` accepts `mediaId`: a JPEG, PNG, GIF, or WebP uploaded with `POST /api/media` and completed, and not on a post. Anything else returns `409`. The previous avatar's file is deleted.
+- `DELETE /api/users/me/avatar` removes the avatar and deletes its file.
 
 Creating, editing, or deleting posts and creating comments requires a bearer token. The authenticated user's ID is always used as the author; client-supplied author IDs are ignored. Post responses include both the stable `authorId` ownership key and `author.username` for display.
 

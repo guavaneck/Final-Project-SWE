@@ -6,6 +6,10 @@ import { requireAuth } from "../middleware/auth.js";
 
 const router = Router();
 
+router.patch("/me", requireAuth, users.updateMe);
+router.put("/me/password", requireAuth, users.changePassword);
+router.put("/me/avatar", requireAuth, users.setAvatar);
+router.delete("/me/avatar", requireAuth, users.removeAvatar);
 router.get("/me/following", requireAuth, users.listFollowing);
 router.put("/:userId/follow", requireAuth, users.follow);
 router.delete("/:userId/follow", requireAuth, users.unfollow);

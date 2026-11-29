@@ -49,7 +49,7 @@ type StoredMedia = {
 };
 
 // The client-facing shape: no bucket or object key, sizes as plain numbers, and a temporary URL to view the file.
-async function mediaView(media: StoredMedia & { uploadStatus?: db.UploadStatus }) {
+export async function mediaView(media: StoredMedia & { uploadStatus?: db.UploadStatus }) {
   const ready = media.uploadStatus === undefined || media.uploadStatus === "ready";
   return {
     id: media.id,

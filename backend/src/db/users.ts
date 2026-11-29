@@ -36,6 +36,80 @@ export function getUserById(id: string) {
   });
 }
 
+const storedMedia = {
+  id: true,
+  objectKey: true,
+  mimeType: true,
+  sizeBytes: true,
+  width: true,
+  height: true,
+  durationSeconds: true,
+} as const;
+
+// What a user sees and edits on their own profile page.
+export function getProfile(id: string) {
+  return prisma.user.findFirst({
+    where: { id, deletedAt: null },
+    select: {
+      id: true,
+      username: true,
+      email: true,
+      displayName: true,
+      bio: true,
+      createdAt: true,
+      avatarMedia: { select: storedMedia },
+    },
+  });
+}
+
+// Omitted fields are left as they are; null clears the bio. Throws Prisma's P2002 if the username is taken.
+export async function updateProfile(
+  id: string,
+  changes: { username?: string; displayName?: string; bio?: string | null },
+): Promise<void> {
+  await prisma.user.update({ where: { id }, data: { ...changes, updatedAt: new Date() } });
+}
+
+export function getPasswordHash(id: string) {
+  return prisma.user.findFirst({ where: { id, deletedAt: null }, select: { passwordHash: true } });
+}
+
+// Sets a new password and signs out every other session, so a changed password locks out anyone else.
+export async function changePassword(id: string, passwordHash: string, keepSessionId: string): Promise<void> {
+  await prisma.$transaction([
+    prisma.user.update({ where: { id }, data: { passwordHash, updatedAt: new Date() } }),
+    prisma.session.updateMany({
+      where: { userId: id, revokedAt: null, id: { not: keepSessionId } },
+      data: { revokedAt: new Date() },
+    }),
+  ]);
+}
+
+// Sets (or with null, clears) the user's avatar. A new avatar must be their own finished upload of one of
+// mimeTypes, not on a post. Returns false if it isn't; otherwise the previous avatar, so it can be deleted.
+export async function setAvatar(
+  userId: string,
+  mediaId: string | null,
+  mimeTypes: string[],
+): Promise<false | { previous: { id: string; objectKey: string } | null }> {
+  return prisma.$transaction(async (transaction) => {
+    if (mediaId) {
+      const media = await transaction.mediaObject.findFirst({
+        where: { id: mediaId, ownerId: userId, uploadStatus: "ready", mimeType: { in: mimeTypes }, postMedia: null },
+        select: { id: true },
+      });
+      if (!media) return false;
+    }
+    const before = await transaction.user.findUniqueOrThrow({
+      where: { id: userId },
+      select: { avatarMedia: { select: { id: true, objectKey: true } } },
+    });
+    await transaction.user.update({ where: { id: userId }, data: { avatarMediaId: mediaId, updatedAt: new Date() } });
+    const previous = before.avatarMedia;
+    return { previous: previous && previous.id !== mediaId ? previous : null };
+  });
+}
+
 export function getPasswordHashByEmail(email: string) {
   return prisma.user.findFirst({
     where: { email: { equals: email, mode: "insensitive" }, accountStatus: "active" },
