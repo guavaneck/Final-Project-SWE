@@ -36,6 +36,7 @@ const communityName = (id) =>
 function go(view, extra = {}) {
     if (state.view === 'gameDev' && view !== 'gameDev') stopGame();
     clearUploads();
+    resetFeed();
     const next = { view, communityId: null, postId: null, replyTo: null, analyticsPostId: null, ...extra };
     const path = pathFor(next);
     if (location.pathname !== path) history.pushState({}, '', path);
@@ -189,6 +190,7 @@ async function render() {
         if (current !== renderCount) return;
         shownPage = page;
         main.innerHTML = noticeView() + html;
+        watchFeedEnd();
         $('creatorStudio').innerHTML = creatorStudioView(creatorAnalytics);
     } catch (err) {
         if (current !== renderCount) return;
@@ -292,10 +294,25 @@ async function logout() {
     go('home');
 }
 // Feed Area
+// The feed loads one page at a time. Loaded pages are kept while you stay on the same feed,
+// so re-renders (following, joining, notices) don't throw you back to the first page.
+let feed = { key: null, posts: [], nextCursor: null, loading: false, error: null };
+let feedObserver = null;
+
+const feedKey = () => state.communityId || 'home';
+const matchesSearch = (p) => (p.title + p.body).toLowerCase().includes($('q').value.toLowerCase());
+
+function resetFeed() {
+    feed = { key: null, posts: [], nextCursor: null, loading: false, error: null };
+}
+
 async function feedView() {
-    const query = $('q').value.toLowerCase();
-    const posts = (await api.listPosts(state.communityId))
-    .filter((p) => (p.title + p.body).toLowerCase().includes(query));
+    if (feed.key !== feedKey()) {
+        const key = feedKey();
+        const page = await api.listPosts(state.communityId);
+        feed = { key, posts: page.posts, nextCursor: page.nextCursor, loading: false, error: null };
+    }
+    const posts = feed.posts.filter(matchesSearch);
     const c = state.communities.find((x) => x.id === state.communityId);
     const header = c
     ? `<div class="card">
@@ -306,7 +323,56 @@ async function feedView() {
     </div>
     <p class="meta">${esc(c.desc || c.title)} · ${c.members} ${c.members === 1 ? 'member' : 'members'}</p>
     </div>`: '';
-    return header + (posts.map((p) => postCard(p)).join('') || '<div class="empty">No posts yet.</div>');
+    const list = posts.map((p) => postCard(p)).join('')
+        || (feed.posts.length ? '' : '<div class="empty">No posts yet.</div>');
+    return header + `<div id="feedPosts">${list}</div><div id="feedMore">${feedMoreView()}</div>`;
+}
+
+// What sits under the posts: a button to load more, a loading line, an error with a retry, or the end.
+function feedMoreView() {
+    if (feed.loading) return '<div class="empty">Loading more posts…</div>';
+    if (feed.error) return `<div class="card error">${esc(feed.error)}</div><button onclick="loadMorePosts()">Try again</button>`;
+    if (feed.nextCursor) return '<button class="load-more" onclick="loadMorePosts()">Load more posts</button>';
+    return feed.posts.length ? '<p class="meta feed-end">You’ve reached the end.</p>' : '';
+}
+
+async function loadMorePosts() {
+    if (feed.loading || !feed.nextCursor) return;
+    const key = feed.key;
+    feed.loading = true;
+    feed.error = null;
+    if ($('feedMore')) $('feedMore').innerHTML = feedMoreView();
+    try {
+        const page = await api.listPosts(state.communityId, feed.nextCursor);
+        if (feed.key !== key) return; // navigated away while loading
+        const seen = new Set(feed.posts.map((p) => p.id));
+        const added = page.posts.filter((p) => !seen.has(p.id));
+        feed.posts.push(...added);
+        feed.nextCursor = page.nextCursor;
+        // Append instead of re-rendering, so the scroll position stays put.
+        $('feedPosts')?.insertAdjacentHTML('beforeend', added.filter(matchesSearch).map((p) => postCard(p)).join(''));
+    } catch (err) {
+        if (feed.key !== key) return;
+        feed.error = err.message;
+    } finally {
+        if (feed.key === key) {
+            feed.loading = false;
+            if ($('feedMore')) $('feedMore').innerHTML = feedMoreView();
+            watchFeedEnd();
+        }
+    }
+}
+
+// Loads the next page when the bottom of the feed comes within a screen of view.
+function watchFeedEnd() {
+    feedObserver?.disconnect();
+    feedObserver = null;
+    const sentinel = $('feedMore');
+    if (!sentinel || !feed.nextCursor || feed.error || !('IntersectionObserver' in window)) return;
+    feedObserver = new IntersectionObserver((entries) => {
+        if (entries.some((e) => e.isIntersecting)) loadMorePosts();
+    }, { rootMargin: '0px 0px 100% 0px' });
+    feedObserver.observe(sentinel);
 }
 
 const countComments = (comments) =>

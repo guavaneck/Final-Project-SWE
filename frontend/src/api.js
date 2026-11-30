@@ -149,10 +149,12 @@ const api = {
   leaveCommunity: (id) => request('DELETE', `/communities/${id}/membership`),
 
   // Posts
-  listPosts: async (communityId) => {
+  // One page of a feed, newest first. Pass the previous page's nextCursor to get the next one;
+  // nextCursor is null on the last page.
+  listPosts: async (communityId, cursor) => {
     const path = communityId ? `/communities/${communityId}/posts` : '/posts/feed';
-    const data = await request('GET', path);
-    return data.posts.map((p) => toPost(p));
+    const data = await request('GET', cursor ? `${path}?cursor=${encodeURIComponent(cursor)}` : path);
+    return {posts: data.posts.map((p) => toPost(p)), nextCursor: data.nextCursor ?? null};
   },
   getPost: async (id) => {
     const [post, comments] = await Promise.all([
