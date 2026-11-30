@@ -19,6 +19,7 @@ export async function callback(req: Request, res: Response) {
     if (!code || !state || req.query.error) return res.redirect(302, google.failedLoginRedirect());
     return res.redirect(302, await google.completeGoogleLogin(code, state));
   } catch (error) {
+    if (error instanceof google.GoogleEmailInUseError) return res.redirect(302, google.failedLoginRedirect(error.reason));
     console.error("Google sign-in callback failed", error);
     return res.redirect(302, google.failedLoginRedirect());
   }

@@ -96,7 +96,9 @@ async function finishGoogleLogin() {
     if (!code) return;
     history.replaceState({}, '', location.pathname);
     if (code === 'failed') {
-        state.notice = 'Google sign-in could not be completed. Try again.';
+        state.notice = params.get('reason') === 'email_in_use'
+            ? 'An account with this email already exists. Log in with your username and password instead.'
+            : 'Google sign-in could not be completed. Try again.';
         return;
     }
     try {
