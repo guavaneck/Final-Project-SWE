@@ -1,5 +1,6 @@
 import { createCipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
 import { prisma } from "../db/client.js";
+import { Prisma } from "../generated/prisma/client.js";
 
 const AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
@@ -54,15 +55,43 @@ async function uniqueUsername(email: string) {
   throw new GoogleLoginError("Could not create a unique username. Try again.", 409);
 }
 
-async function userForGoogleIdentity(profile: { sub: string; email: string; name: string }) {
+// Thrown when a Google account's email already belongs to a password account. The callback
+// turns `reason` into a query parameter so the frontend can explain what happened.
+export class GoogleEmailInUseError extends GoogleLoginError {
+  readonly reason = "email_in_use";
+  constructor() { super("An account with this email already exists. Log in with your username and password.", 409); }
+}
+
+// Signs in the account linked to this Google ID, or creates a new Google-only account.
+// It never links to an existing account by email: registration doesn't verify emails, so
+// anyone could register someone else's address first and receive their Google sign-in.
+export async function findOrCreateGoogleUser(profile: { sub: string; email: string; name: string }) {
   const identity = await prisma.googleIdentity.findUnique({ where: { googleSub: profile.sub }, include: { user: true } });
   if (identity) return identity.user;
-  let user = await prisma.user.findUnique({ where: { email: profile.email } });
-  if (!user) {
-    user = await prisma.user.create({ data: { id: randomUUID(), email: profile.email, username: await uniqueUsername(profile.email), displayName: profile.name.slice(0, 80) || "Google user", passwordHash: `oauth:google:${profile.sub}` } });
+
+  const email = profile.email.trim().toLowerCase();
+  const existing = await prisma.user.findFirst({ where: { email: { equals: email, mode: "insensitive" } }, select: { id: true } });
+  if (existing) throw new GoogleEmailInUseError();
+
+  try {
+    // One write, so a failure can't leave an unlinked user that blocks this email later.
+    return await prisma.user.create({
+      data: {
+        id: randomUUID(),
+        email,
+        username: await uniqueUsername(email),
+        displayName: profile.name.slice(0, 80) || "Google user",
+        passwordHash: `oauth:google:${profile.sub}`,
+        googleIdentity: { create: { googleSub: profile.sub, email } },
+      },
+    });
+  } catch (error) {
+    if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== "P2002") throw error;
+    // Another request won the race. If it was this same Google account, use what it created.
+    const linked = await prisma.googleIdentity.findUnique({ where: { googleSub: profile.sub }, include: { user: true } });
+    if (linked) return linked.user;
+    throw new GoogleEmailInUseError();
   }
-  await prisma.googleIdentity.create({ data: { userId: user.id, googleSub: profile.sub, email: profile.email } });
-  return user;
 }
 
 async function saveYoutubeChannel(userId: string, accessToken: string, refreshToken: string | null, scope: string | null) {
@@ -116,7 +145,7 @@ export async function completeGoogleLogin(code: string, state: string) {
   if (typeof token.access_token !== "string") throw new GoogleLoginError("Google did not return an access token.");
   const rawProfile = await googleJson(USERINFO_URL, { headers: { authorization: `Bearer ${token.access_token}` } }, "Google could not verify the signed-in account.");
   if (typeof rawProfile.sub !== "string" || typeof rawProfile.email !== "string" || rawProfile.email_verified !== true) throw new GoogleLoginError("A verified Google email is required.", 403);
-  const user = await userForGoogleIdentity({ sub: rawProfile.sub, email: rawProfile.email.toLowerCase(), name: typeof rawProfile.name === "string" ? rawProfile.name : rawProfile.email });
+  const user = await findOrCreateGoogleUser({ sub: rawProfile.sub, email: rawProfile.email.toLowerCase(), name: typeof rawProfile.name === "string" ? rawProfile.name : rawProfile.email });
   let youtubeConnected = false;
   try { youtubeConnected = await saveYoutubeChannel(user.id, token.access_token, typeof token.refresh_token === "string" ? token.refresh_token : null, typeof token.scope === "string" ? token.scope : null); }
   catch (error) { console.error("Google sign-in completed without YouTube connection", error); }
@@ -135,4 +164,8 @@ export async function consumeGoogleLoginCode(code: string) {
   return record.user;
 }
 
-export function failedLoginRedirect() { return new URL("/?google_login=failed", config().appUrl).toString(); }
+export function failedLoginRedirect(reason?: string) {
+  const url = new URL("/?google_login=failed", config().appUrl);
+  if (reason) url.searchParams.set("reason", reason);
+  return url.toString();
+}

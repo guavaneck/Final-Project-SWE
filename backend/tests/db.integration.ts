@@ -51,6 +51,7 @@ import {
   setAvatar,
   updateProfile,
 } from "../src/db/index.js";
+import { findOrCreateGoogleUser, GoogleEmailInUseError } from "../src/services/googleLoginService.js";
 
 const createdUserIds: string[] = [];
 const createdCommunityIds: string[] = [];
@@ -345,4 +346,47 @@ test("profile settings", async () => {
   assert.equal((await getProfile(user.id))?.avatarMedia, null);
 
   await prisma.mediaObject.deleteMany({ where: { ownerId: { in: [user.id, other.id] } } });
+});
+
+test("Google sign-in never takes over an existing account by email", async () => {
+  const suffix = `${Date.now()}`;
+  const sub = (name: string) => `test-sub-${name}-${suffix}`;
+
+  // Someone registers a password account using an email they don't own.
+  const squatter = await createUser({
+    username: `squat_${suffix}`,
+    email: `victim_${suffix}@example.com`,
+    passwordHash: "test-hash",
+    displayName: "Squatter",
+  });
+  createdUserIds.push(squatter.id);
+
+  // The real owner then signs in with Google using that email, in any letter case.
+  for (const email of [`victim_${suffix}@example.com`, `Victim_${suffix}@Example.com`]) {
+    await assert.rejects(
+      findOrCreateGoogleUser({ sub: sub("victim"), email, name: "Victim" }),
+      (error) => error instanceof GoogleEmailInUseError && error.status === 409,
+    );
+  }
+  assert.equal(await prisma.googleIdentity.count({ where: { googleSub: sub("victim") } }), 0, "no identity linked");
+  assert.equal((await getPasswordHash(squatter.id))?.passwordHash, "test-hash", "squatter account unchanged");
+
+  // A new email gets a new Google-only account, linked in the same write.
+  const fresh = await findOrCreateGoogleUser({ sub: sub("fresh"), email: `fresh_${suffix}@example.com`, name: "Fresh" });
+  createdUserIds.push(fresh.id);
+  assert.notEqual(fresh.id, squatter.id);
+  assert.ok(fresh.passwordHash.startsWith("oauth:google:"), "no usable password");
+  const identity = await prisma.googleIdentity.findUnique({ where: { googleSub: sub("fresh") } });
+  assert.equal(identity?.userId, fresh.id);
+
+  // Signing in again with the same Google ID returns the same account, even after a rename.
+  await updateProfile(fresh.id, { username: `renamed_${suffix}`.slice(0, 32) });
+  assert.equal((await findOrCreateGoogleUser({ sub: sub("fresh"), email: `fresh_${suffix}@example.com`, name: "Fresh" })).id, fresh.id);
+
+  // Two first-time sign-ins racing for the same Google ID end up on one account.
+  const [a, b] = await Promise.all([0, 1].map(() =>
+    findOrCreateGoogleUser({ sub: sub("race"), email: `race_${suffix}@example.com`, name: "Race" })));
+  createdUserIds.push(a!.id);
+  assert.equal(a!.id, b!.id);
+  assert.equal(await prisma.user.count({ where: { email: `race_${suffix}@example.com` } }), 1);
 });
