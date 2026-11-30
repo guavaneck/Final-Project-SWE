@@ -56,6 +56,25 @@ export async function leaveCommunity(communityId: string, userId: string): Promi
   return result.count === 1;
 }
 
+export async function getMembershipSummary(communityId: string, userId: string) {
+  const [memberCount, membership] = await prisma.$transaction([
+    prisma.communityMembership.count({ where: { communityId } }),
+    prisma.communityMembership.findUnique({
+      where: { communityId_userId: { communityId, userId } },
+      select: { userId: true },
+    }),
+  ]);
+  return { memberCount, viewerJoined: membership !== null };
+}
+
+export async function listJoinedCommunityIds(userId: string): Promise<string[]> {
+  const memberships = await prisma.communityMembership.findMany({
+    where: { userId },
+    select: { communityId: true },
+  });
+  return memberships.map((m) => m.communityId);
+}
+
 export async function listJoinedCommunities(userId: string) {
   const memberships = await prisma.communityMembership.findMany({
     where: { userId },

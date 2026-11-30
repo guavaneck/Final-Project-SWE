@@ -115,6 +115,15 @@ Both feeds return `{ "posts": [...], "nextCursor": string | null }`, newest firs
 - `GET /api/posts/feed` (authenticated) lists posts by the current user, by people they follow, and in communities they've joined.
 - `GET /api/communities/:communityId/posts` lists a community's posts. The first page (no `cursor`) also has `pinned`: the community's pinned posts, oldest pin first. Pinned posts stay in `posts` too, in their usual place.
 
+## Communities
+
+- `GET /api/communities` lists public communities with their member counts as `_count.memberships`. When a token is sent, each community also has `viewerJoined` (`true` if the current user is a member); anonymous requests get `false`.
+- `POST /api/communities` authenticated accepts `slug`, `name`, and optional `description`. The creator joins automatically and becomes its first moderator.
+- `PUT /api/communities/:communityId/membership` authenticated joins a community. Private communities and banned users get `403`.
+- `DELETE /api/communities/:communityId/membership` (authenticated) leaves a community. Moderators can leave and keep their moderator role.
+
+Joining and leaving are repeatable. Both return `{ "memberCount": number, "viewerJoined": boolean }`, and an unknown community returns `404`.
+
 ## Moderation
 
 Each community has one or more moderators. Its creator is the first. There is one moderator level: any moderator can do everything below, including adding and removing other moderators, but a community can't lose its last moderator. Moderator-only endpoints return `403` to everyone else.

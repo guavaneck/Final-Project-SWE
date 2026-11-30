@@ -205,6 +205,7 @@ textarea { min-height: 90px; resize: vertical; }
 .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .row.top-gap { margin-top: 10px; }
 .card h2.flush { margin-top: 0; }
+.row > h2.flush { margin-bottom: 0; }
 
 .avatar {
   display: inline-flex;

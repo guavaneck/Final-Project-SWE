@@ -29,8 +29,14 @@ async function findUser(req: Request<{ communityId: string; userId: string }>, r
 }
 
 //GET /api/communities
-export async function listCommunities(_req: Request, res: Response) {
-  res.json(await db.listPublicCommunities());
+export async function listCommunities(req: Request, res: Response) {
+  const viewerId = req.auth?.user.id;
+  const [communities, joinedIds] = await Promise.all([
+    db.listPublicCommunities(),
+    viewerId ? db.listJoinedCommunityIds(viewerId) : [],
+  ]);
+  const joined = new Set(joinedIds);
+  res.json(communities.map((c) => ({ ...c, viewerJoined: joined.has(c.id) })));
 }
 
 //GET /api/communities/:communityId
@@ -83,6 +89,36 @@ export async function createCommunity(req: Request, res: Response) {
     }
     throw error;
   }
+}
+
+//PUT /api/communities/:communityId/membership
+export async function joinCommunity(req: Request<{ communityId: string }>, res: Response) {
+  const userId = authenticatedUser(req).id;
+  const { communityId } = req.params;
+  const community = isUuid(communityId) ? await db.getCommunityById(communityId) : null;
+  if (!community) {
+    return res.status(404).json({ error: "Could not find community" });
+  }
+  if (community.visibility !== "public") {
+    return res.status(403).json({ error: "This community is private" });
+  }
+  if (await db.isBanned(communityId, userId)) {
+    return res.status(403).json({ error: "You are banned from this community!" });
+  }
+  await db.joinCommunity(communityId, userId);
+  res.json(await db.getMembershipSummary(communityId, userId));
+}
+
+//DELETE /api/communities/:communityId/membership
+// Moderators can leave too and  they will keep their moderator role.
+export async function leaveCommunity(req: Request<{ communityId: string }>, res: Response) {
+  const userId = authenticatedUser(req).id;
+  const { communityId } = req.params;
+  if (!isUuid(communityId) || !(await db.getCommunityById(communityId))) {
+    return res.status(404).json({ error: "Could not find Community" });
+  }
+  await db.leaveCommunity(communityId, userId);
+  res.json(await db.getMembershipSummary(communityId, userId));
 }
 
 //PATCH /api/communities/:communityId (moderators)
