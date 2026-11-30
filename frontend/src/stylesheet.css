@@ -219,6 +219,23 @@ textarea { min-height: 90px; resize: vertical; }
 }
 
 .avatar.lg { width: 64px; height: 64px; font-size: 26px; }
+img.avatar { object-fit: cover; }
+
+.card.success { color: var(--upvote); }
+
+/* A file input's label styled like a button, so the browser's file control can stay hidden */
+label.button {
+  display: inline-block;
+  margin: 0;
+  padding: 6px 12px;
+  font-size: inherit;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--text);
+  cursor: pointer;
+}
+label.button:hover { border-color: var(--accent); }
 
 .empty { padding: 24px; text-align: center; color: var(--muted); }
 .error { color: var(--danger); }
