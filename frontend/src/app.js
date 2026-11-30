@@ -1010,9 +1010,6 @@ async function removeAvatar() {
         render();
     } catch (err) { fail(err); }
 }
-syncStateFromLocation();
-addEventListener('popstate', () => { syncStateFromLocation(); shownPage = null; render(); });
-render();
 
 const PICO8_TEST_EMBED = 'https://www.lexaloffle.com/bbs/widget.php?pid=sotunukino-0';
 const PICO8_DOWNLOAD_URL = 'https://www.lexaloffle.com/pico-8.php';
