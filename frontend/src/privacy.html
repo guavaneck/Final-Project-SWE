@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy &amp; YouTube data</title>
+  <link rel="stylesheet" href="/frontend/src/stylesheet.css">
+</head>
+<body>
+  <main class="privacy-page card">
+    <a class="link" href="/">← Back to Forum</a>
+    <h1>Privacy &amp; YouTube data</h1>
+    <p>Connecting YouTube is optional. We request read-only access to your YouTube channel and YouTube Analytics data so Creator analytics can show channel performance.</p>
+    <h2>What we access</h2>
+    <p>Google grants the read-only <code>youtube.readonly</code> and <code>yt-analytics.readonly</code> permissions. This lets us read your channel identity and analytics such as views, watch time, likes, subscriber changes, traffic sources, geography, and video performance. We do not request revenue or permission to publish, edit, or delete YouTube content.</p>
+    <h2>How it is stored and used</h2>
+    <p>We store your channel ID, channel name, and an encrypted OAuth refresh token. The token is used only by the server to obtain current YouTube analytics for your signed-in account and is never sent to the browser. Analytics are displayed in Creator analytics and remain separate from forum-post metrics until a future merge is explicitly enabled.</p>
+    <h2>Disconnect and deletion</h2>
+    <p>Use <strong>Disconnect</strong> in Creator analytics at any time. We revoke the Google permission when Google accepts the request and delete the locally stored encrypted token and connection record regardless. You can also revoke access from your Google Account's third-party app settings.</p>
+    <h2>Production notice</h2>
+    <p>Before public production use, the operator must provide a contact method, publish this policy at a public URL, configure the Google OAuth consent screen, and complete any Google verification required for these scopes.</p>
+  </main>
+</body>
+</html>

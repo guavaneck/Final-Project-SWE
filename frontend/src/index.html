@@ -12,6 +12,7 @@
     <span class="logo" onclick="go('home')">Forum</span>
     <input id="q" type="search" placeholder="Search posts…" oninput="render()">
     <span class="spacer"></span>
+    <button id="gameDevBtn" onclick="go('gameDev')">PICO-8</button>
     <button id="newPostBtn" class="primary" onclick="go('newPost')">+ Post</button>
     <button id="userBtn" onclick="go('profile')"></button>
     <button id="logoutBtn" onclick="logout()">Log out</button>
@@ -36,6 +37,7 @@
       <div class="card">
         <h3>About</h3>
         <p class="meta">Community-run forum.</p>
+        <a class="meta" href="/privacy">Privacy &amp; YouTube data</a>
       </div>
       <div class="card">
         <h3>Creator Studio</h3>

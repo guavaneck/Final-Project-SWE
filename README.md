@@ -64,6 +64,23 @@ Run the authentication unit tests (no database required):
 npm --prefix backend run test:auth
 ```
 
+## YouTube Analytics connection
+
+Creator analytics can connect one YouTube channel per site account using Google's server-side OAuth authorization-code flow. The server requests only `yt-analytics.readonly` and `youtube.readonly`; refresh tokens are AES-256-GCM encrypted at rest and are never returned by the API.
+
+Before using **Connect YouTube**, create a Google Cloud OAuth client of type **Web application**, enable **YouTube Data API v3** and **YouTube Analytics API**, and set the following values in `.env`:
+
+```sh
+GOOGLE_OAUTH_CLIENT_ID=...
+GOOGLE_OAUTH_CLIENT_SECRET=...
+GOOGLE_OAUTH_REDIRECT_URI=http://localhost:3000/api/youtube/callback
+GOOGLE_LOGIN_REDIRECT_URI=http://localhost:3000/api/auth/google/callback
+APP_URL=http://localhost:3000
+YOUTUBE_TOKEN_ENCRYPTION_KEY=$(openssl rand -base64 32)
+```
+
+The redirect URI must be registered exactly in Google Cloud. The Analytics page shows channel-level views, watch time, average view duration, likes, subscriber gains/losses, top videos, traffic sources, and countries. Disconnecting revokes the Google token when possible and always deletes the locally stored encrypted token. Do not use production OAuth until the consent screen, privacy policy, and Google verification requirements are complete.
+
 ## API authentication
 
 Authentication uses opaque 30-day sessions. The raw token is returned once by registration or login; the database stores only its SHA-256 hash. Send it on protected requests as `Authorization: Bearer <token>`.

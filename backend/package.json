@@ -17,6 +17,7 @@
     "dev": "tsx watch --env-file-if-exists=../.env src/main.ts",
     "start": "node --env-file-if-exists=../.env dist/main.js",
     "db:seed-demo": "tsx --env-file-if-exists=../.env scripts/seed-demo.ts",
+    "db:seed-dev": "tsx --env-file-if-exists=../.env scripts/seed-dev.ts",
     "media:cleanup": "tsx --env-file-if-exists=../.env scripts/clean-up-media.ts"
   },
   "dependencies": {

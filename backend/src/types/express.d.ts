@@ -8,6 +8,7 @@ declare global {
           username: string;
           email: string;
           displayName: string;
+          isDeveloper: boolean;
         };
       };
     }
