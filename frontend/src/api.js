@@ -116,9 +116,12 @@ const api = {
     title: c.name,
     desc: c.description ?? '',
     members: c._count.memberships,
+    joined: Boolean(c.viewerJoined),
     mods: []
   })),
   createCommunity: ({slug, name, description}) => request('POST', '/communities', {slug, name, description}),
+  joinCommunity: (id) => request('PUT', `/communities/${id}/membership`),
+  leaveCommunity: (id) => request('DELETE', `/communities/${id}/membership`),
 
   // Posts
   listPosts: async (communityId) => {

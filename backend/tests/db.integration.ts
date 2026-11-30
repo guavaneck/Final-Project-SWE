@@ -14,9 +14,12 @@ import {
   getPostById,
   getPostByPublicId,
   getCommentVoteSummary,
+  getMembershipSummary,
   joinCommunity,
+  leaveCommunity,
   listCommunityPosts,
   listHomeFeed,
+  listJoinedCommunityIds,
   prisma,
   setPostVote,
   setCommentVote,
@@ -152,6 +155,42 @@ test("core social database functions", async () => {
   assert.equal(await deletePost(post.id, bob.id), false);
   assert.equal(await deletePost(post.id, alice.id), true);
   assert.equal(await getPostById(post.id), null);
+});
+
+test("community membership", async () => {
+  const suffix = `${Date.now()}`;
+  const [owner, joiner] = await Promise.all(
+    ["owner", "joiner"].map((name) =>
+      createUser({
+        username: `${name}_${suffix}`,
+        email: `${name}_${suffix}@example.com`,
+        passwordHash: "test-hash",
+        displayName: name,
+      }),
+    ),
+  );
+  createdUserIds.push(owner!.id, joiner!.id);
+
+  const community = await createCommunity({ creatorId: owner!.id, slug: `members-${suffix}`, name: "Members" });
+  createdCommunityIds.push(community.id);
+
+  assert.deepEqual(await getMembershipSummary(community.id, owner!.id), { memberCount: 1, viewerJoined: true });
+  assert.deepEqual(await getMembershipSummary(community.id, joiner!.id), { memberCount: 1, viewerJoined: false });
+
+  await joinCommunity(community.id, joiner!.id);
+  await joinCommunity(community.id, joiner!.id);
+  assert.deepEqual(await getMembershipSummary(community.id, joiner!.id), { memberCount: 2, viewerJoined: true });
+  assert.ok((await listJoinedCommunityIds(joiner!.id)).includes(community.id));
+
+  assert.equal(await leaveCommunity(community.id, joiner!.id), true);
+  assert.equal(await leaveCommunity(community.id, joiner!.id), false);
+  assert.deepEqual(await getMembershipSummary(community.id, joiner!.id), { memberCount: 1, viewerJoined: false });
+  assert.ok(!(await listJoinedCommunityIds(joiner!.id)).includes(community.id));
+
+  // Leaving does not take away the moderator role.
+  assert.equal(await leaveCommunity(community.id, owner!.id), true);
+  assert.deepEqual(await getMembershipSummary(community.id, owner!.id), { memberCount: 0, viewerJoined: false });
+  assert.equal(await isModerator(community.id, owner!.id), true);
 });
 
 test("community moderation", async () => {

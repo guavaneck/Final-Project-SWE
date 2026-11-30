@@ -9,11 +9,13 @@ import { requireModerator } from "../middleware/moderation.js";
 
 const router = Router();
 
-router.get("/", communities.listCommunities);
+router.get("/", optionalAuth, communities.listCommunities);
 router.post("/", requireAuth, communities.createCommunity);
 router.get("/:communityId", optionalAuth, communities.getCommunity);
 router.patch("/:communityId", requireAuth, requireModerator, communities.updateCommunity);
 router.get("/:communityId/posts", optionalAuth, posts.communityFeed);
+router.put("/:communityId/membership", requireAuth, communities.joinCommunity);
+router.delete("/:communityId/membership", requireAuth, communities.leaveCommunity);
 
 router.get("/:communityId/moderators", communities.listModerators);
 router.put("/:communityId/moderators/:userId", requireAuth, requireModerator, communities.addModerator);

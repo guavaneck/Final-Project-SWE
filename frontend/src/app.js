@@ -122,9 +122,9 @@ async function render() {
                 await Promise.all([api.getUser(), api.listCommunities(), api.listFollowing()]);
         }
         $('userBtn').textContent = 'u/' + state.user.name;
-        $('communities').innerHTML = state.communities.map((c) =>
+        $('communities').innerHTML = [...state.communities].sort((a, b) => b.joined - a.joined).map((c) =>
         `<a class="navitem ${state.communityId === c.id ? 'active' : ''}"
-        onclick="go('home',{communityId:${js(c.id)}})">c/${esc(c.name)}</a>`
+        onclick="go('home',{communityId:${js(c.id)}})">c/${esc(c.name)}${c.joined ? ' <span class="meta">· Following</span>' : ''}</a>`
         ).join('') || '<p class="meta">No communities yet.</p>';
         const [html, creatorAnalytics] = await Promise.all([
             pageView(state.user),
@@ -231,8 +231,12 @@ async function feedView() {
     const c = state.communities.find((x) => x.id === state.communityId);
     const header = c
     ? `<div class="card">
+    <div class="row">
     <h2 class="flush">c/${esc(c.name)}</h2>
-    <p class="meta">${esc(c.desc || c.title)} · ${c.members} members</p>
+    <span class="spacer"></span>
+    <button class="${c.joined ? '' : 'primary'}" onclick="toggleMembership(${js(c.id)})">${c.joined ? 'Leave community' : 'Join community'}</button>
+    </div>
+    <p class="meta">${esc(c.desc || c.title)} · ${c.members} ${c.members === 1 ? 'member' : 'members'}</p>
     </div>`: '';
     return header + (posts.map((p) => postCard(p)).join('') || '<div class="empty">No posts yet.</div>');
 }
@@ -301,6 +305,17 @@ async function toggleFollow(userId) {
         }
         render();
     } catch (err) { fail(err); }
+}
+
+async function toggleMembership(communityId) {
+    const c = state.communities.find((x) => x.id === communityId);
+    if (!c) return;
+    try {
+        const summary = await (c.joined ? api.leaveCommunity(c.id) : api.joinCommunity(c.id));
+        c.joined = summary.viewerJoined;
+        c.members = summary.memberCount;
+        render();
+    } catch (error) { fail(error); }
 }
 
 async function vote(id, value) {
