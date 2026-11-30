@@ -4,12 +4,8 @@ import * as db from "../db/index.js";
 import { hashPassword, verifyPassword } from "../auth/password.js";
 import { createSessionToken, hashSessionToken, SESSION_LIFETIME_MS } from "../auth/session.js";
 import { authenticatedUser } from "../middleware/auth.js";
-
-const USERNAME = /^[a-z0-9_]{3,32}$/;
-
-function validPassword(value: unknown): value is string {
-  return typeof value === "string" && value.length >= 8 && value.length <= 128;
-}
+import { DISPLAY_NAME_MAX_LENGTH, normalizeUsername, USERNAME, USERNAME_RULE, validPassword } from "../services/userService.js";
+import { sendProfile } from "./userController.js";
 
 function validLoginPassword(value: unknown): value is string {
   return typeof value === "string" && value.length >= 1 && value.length <= 128;
@@ -28,17 +24,17 @@ async function startSession(userId: string, deviceName?: string) {
 
 export async function register(req: Request, res: Response) {
   const raw = req.body ?? {};
-  const username = typeof raw.username === "string" ? raw.username.trim().toLowerCase() : "";
+  const username = normalizeUsername(raw.username);
   const email = typeof raw.email === "string" ? raw.email.trim().toLowerCase() : "";
   const displayName = typeof raw.displayName === "string" ? raw.displayName.trim() : "";
   if (!USERNAME.test(username)) {
-    return res.status(400).json({ error: "username must be 3-32 lowercase letters, numbers, or underscores" });
+    return res.status(400).json({ error: USERNAME_RULE });
   }
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 320) {
     return res.status(400).json({ error: "A valid email is required" });
   }
-  if (!displayName || displayName.length > 80) {
-    return res.status(400).json({ error: "displayName must be 1-80 characters" });
+  if (!displayName || displayName.length > DISPLAY_NAME_MAX_LENGTH) {
+    return res.status(400).json({ error: `displayName must be 1-${DISPLAY_NAME_MAX_LENGTH} characters` });
   }
   if (!validPassword(raw.password)) {
     return res.status(400).json({ error: "password must be 8-128 characters" });
@@ -76,8 +72,9 @@ export async function login(req: Request, res: Response) {
   return res.json({ user: publicUser(user), ...session });
 }
 
-export function me(req: Request, res: Response) {
-  res.json({ user: authenticatedUser(req) });
+// Returns the full profile: also bio, avatar, and createdAt.
+export async function me(req: Request, res: Response) {
+  await sendProfile(res, authenticatedUser(req).id);
 }
 
 export async function logout(req: Request, res: Response) {

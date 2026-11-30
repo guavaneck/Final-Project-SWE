@@ -14,9 +14,12 @@ import {
   getPostById,
   getPostByPublicId,
   getCommentVoteSummary,
+  getMembershipSummary,
   joinCommunity,
+  leaveCommunity,
   listCommunityPosts,
   listHomeFeed,
+  listJoinedCommunityIds,
   prisma,
   setPostVote,
   setCommentVote,
@@ -38,6 +41,15 @@ import {
   unbanUser,
   unpinPost,
   updateCommunity,
+  changePassword,
+  completeMedia,
+  createPendingMedia,
+  createSession,
+  getActiveSessionByTokenHash,
+  getPasswordHash,
+  getProfile,
+  setAvatar,
+  updateProfile,
 } from "../src/db/index.js";
 
 const createdUserIds: string[] = [];
@@ -154,6 +166,42 @@ test("core social database functions", async () => {
   assert.equal(await getPostById(post.id), null);
 });
 
+test("community membership", async () => {
+  const suffix = `${Date.now()}`;
+  const [owner, joiner] = await Promise.all(
+    ["owner", "joiner"].map((name) =>
+      createUser({
+        username: `${name}_${suffix}`,
+        email: `${name}_${suffix}@example.com`,
+        passwordHash: "test-hash",
+        displayName: name,
+      }),
+    ),
+  );
+  createdUserIds.push(owner!.id, joiner!.id);
+
+  const community = await createCommunity({ creatorId: owner!.id, slug: `members-${suffix}`, name: "Members" });
+  createdCommunityIds.push(community.id);
+
+  assert.deepEqual(await getMembershipSummary(community.id, owner!.id), { memberCount: 1, viewerJoined: true });
+  assert.deepEqual(await getMembershipSummary(community.id, joiner!.id), { memberCount: 1, viewerJoined: false });
+
+  await joinCommunity(community.id, joiner!.id);
+  await joinCommunity(community.id, joiner!.id);
+  assert.deepEqual(await getMembershipSummary(community.id, joiner!.id), { memberCount: 2, viewerJoined: true });
+  assert.ok((await listJoinedCommunityIds(joiner!.id)).includes(community.id));
+
+  assert.equal(await leaveCommunity(community.id, joiner!.id), true);
+  assert.equal(await leaveCommunity(community.id, joiner!.id), false);
+  assert.deepEqual(await getMembershipSummary(community.id, joiner!.id), { memberCount: 1, viewerJoined: false });
+  assert.ok(!(await listJoinedCommunityIds(joiner!.id)).includes(community.id));
+
+  // Leaving does not take away the moderator role.
+  assert.equal(await leaveCommunity(community.id, owner!.id), true);
+  assert.deepEqual(await getMembershipSummary(community.id, owner!.id), { memberCount: 0, viewerJoined: false });
+  assert.equal(await isModerator(community.id, owner!.id), true);
+});
+
 test("community moderation", async () => {
   const suffix = `${Date.now()}`;
   const [mod, member, other] = await Promise.all(
@@ -229,4 +277,72 @@ test("community moderation", async () => {
   assert.equal(await unbanUser(community.id, member!.id), true);
   assert.equal(await unbanUser(community.id, member!.id), false);
   assert.equal(await isBanned(community.id, member!.id), false);
+});
+
+test("profile settings", async () => {
+  const suffix = `${Date.now()}`;
+  const user = await createUser({
+    username: `carol_${suffix}`,
+    email: `carol_${suffix}@example.com`,
+    passwordHash: "old-hash",
+    displayName: "Carol",
+  });
+  const other = await createUser({
+    username: `dave_${suffix}`,
+    email: `dave_${suffix}@example.com`,
+    passwordHash: "test-hash",
+    displayName: "Dave",
+  });
+  createdUserIds.push(user.id, other.id);
+
+  // Editing the profile; omitted fields stay, null clears the bio, and taken usernames are rejected.
+  await updateProfile(user.id, { displayName: "Caroline", bio: "Hello" });
+  let profile = await getProfile(user.id);
+  assert.equal(profile?.username, `carol_${suffix}`);
+  assert.equal(profile?.displayName, "Caroline");
+  assert.equal(profile?.bio, "Hello");
+  await updateProfile(user.id, { username: `caroline_${suffix}`, bio: null });
+  profile = await getProfile(user.id);
+  assert.equal(profile?.username, `caroline_${suffix}`);
+  assert.equal(profile?.bio, null);
+  await assert.rejects(updateProfile(user.id, { username: other.username }), { code: "P2002" });
+
+  // Changing the password signs out every other session.
+  const future = new Date(Date.now() + 60_000);
+  const current = await createSession(user.id, `current-${suffix}`, future);
+  await createSession(user.id, `other-${suffix}`, future);
+  await changePassword(user.id, "new-hash", current);
+  assert.equal((await getPasswordHash(user.id))?.passwordHash, "new-hash");
+  assert.ok(await getActiveSessionByTokenHash(`current-${suffix}`));
+  assert.equal(await getActiveSessionByTokenHash(`other-${suffix}`), null);
+
+  // Avatars must be the user's own finished image upload.
+  const upload = (ownerId: string, mimeType: string) =>
+    createPendingMedia({ ownerId, bucket: "test", objectKey: `test/${ownerId}/${Math.random()}`, mimeType, sizeBytes: 1 });
+  const image = await upload(user.id, "image/png");
+  const types = ["image/png", "image/jpeg"];
+  assert.equal(await setAvatar(user.id, image.id, types), false, "not finished uploading");
+  await completeMedia(image.id, user.id);
+  assert.deepEqual(await setAvatar(user.id, image.id, types), { previous: null });
+  assert.equal((await getProfile(user.id))?.avatarMedia?.id, image.id);
+
+  const video = await upload(user.id, "video/mp4");
+  await completeMedia(video.id, user.id);
+  assert.equal(await setAvatar(user.id, video.id, types), false, "videos can't be avatars");
+  const theirs = await upload(other.id, "image/png");
+  await completeMedia(theirs.id, other.id);
+  assert.equal(await setAvatar(user.id, theirs.id, types), false, "someone else's upload");
+
+  // Replacing or clearing the avatar hands back the old one so it can be deleted.
+  const second = await upload(user.id, "image/jpeg");
+  await completeMedia(second.id, user.id);
+  assert.deepEqual(await setAvatar(user.id, second.id, types), {
+    previous: { id: image.id, objectKey: image.objectKey },
+  });
+  assert.deepEqual(await setAvatar(user.id, null, types), {
+    previous: { id: second.id, objectKey: second.objectKey },
+  });
+  assert.equal((await getProfile(user.id))?.avatarMedia, null);
+
+  await prisma.mediaObject.deleteMany({ where: { ownerId: { in: [user.id, other.id] } } });
 });

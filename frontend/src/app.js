@@ -7,6 +7,7 @@ const state = {
     user: null,
     authMode: 'login',
     notice: null,
+    success: null,
     replyTo: null,
     commentDraft: '',
     replyDrafts: {},
@@ -109,8 +110,11 @@ async function finishGoogleLogin() {
 
 function noticeView() {
     const msg = state.notice;
+    const success = state.success;
     state.notice = null;
-    return msg ? `<div class="card error">${esc(msg)}</div>` : '';
+    state.success = null;
+    return (msg ? `<div class="card error">${esc(msg)}</div>` : '')
+        + (success ? `<div class="card success">${esc(success)}</div>` : '');
 }
 
 function fail(err) {
@@ -172,9 +176,9 @@ async function render() {
                 await Promise.all([api.getUser(), api.listCommunities(), api.listFollowing()]);
         }
         $('userBtn').textContent = 'u/' + state.user.name;
-        $('communities').innerHTML = state.communities.map((c) =>
+        $('communities').innerHTML = [...state.communities].sort((a, b) => b.joined - a.joined).map((c) =>
         `<a class="navitem ${state.communityId === c.id ? 'active' : ''}"
-        onclick="go('home',{communityId:${js(c.id)}})">c/${esc(c.name)}</a>`
+        onclick="go('home',{communityId:${js(c.id)}})">c/${esc(c.name)}${c.joined ? ' <span class="meta">· Following</span>' : ''}</a>`
         ).join('') || '<p class="meta">No communities yet.</p>';
         const [html, creatorAnalytics] = await Promise.all([
             pageView(state.user),
@@ -293,8 +297,12 @@ async function feedView() {
     const c = state.communities.find((x) => x.id === state.communityId);
     const header = c
     ? `<div class="card">
+    <div class="row">
     <h2 class="flush">c/${esc(c.name)}</h2>
-    <p class="meta">${esc(c.desc || c.title)} · ${c.members} members</p>
+    <span class="spacer"></span>
+    <button class="${c.joined ? '' : 'primary'}" onclick="toggleMembership(${js(c.id)})">${c.joined ? 'Leave community' : 'Join community'}</button>
+    </div>
+    <p class="meta">${esc(c.desc || c.title)} · ${c.members} ${c.members === 1 ? 'member' : 'members'}</p>
     </div>`: '';
     return header + (posts.map((p) => postCard(p)).join('') || '<div class="empty">No posts yet.</div>');
 }
@@ -363,6 +371,17 @@ async function toggleFollow(userId) {
         }
         render();
     } catch (err) { fail(err); }
+}
+
+async function toggleMembership(communityId) {
+    const c = state.communities.find((x) => x.id === communityId);
+    if (!c) return;
+    try {
+        const summary = await (c.joined ? api.leaveCommunity(c.id) : api.joinCommunity(c.id));
+        c.joined = summary.viewerJoined;
+        c.members = summary.memberCount;
+        render();
+    } catch (error) { fail(error); }
 }
 
 async function vote(id, value) {
@@ -825,27 +844,107 @@ async function submitCommunity() {
     } catch (err) { fail(err); }
 }
 
-// Profile page
+// Profile page: shows the profile and edits it
+function avatarView(u, size = '') {
+    return u.avatarUrl
+        ? `<img class="avatar ${size}" src="${esc(u.avatarUrl)}" alt="u/${esc(u.name)}'s avatar">`
+        : `<span class="avatar ${size}">${esc(u.name[0] || '?').toUpperCase()}</span>`;
+}
+
 function profileView(u) {
+    const joined = u.joined
+        ? ` · Joined ${new Date(u.joined).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}` : '';
     return `
     <div class="card">
     <div class="row">
-    <span class="avatar lg">${esc(u.name[0] || '?').toUpperCase()}</span>
+    ${avatarView(u, 'lg')}
     <div>
     <h2 class="flush">u/${esc(u.name)}</h2>
-    <div class="meta">${esc(u.displayName)} · ${esc(u.email)}</div>
+    <div class="meta">${esc(u.displayName)} · ${esc(u.email)}${joined}</div>
     </div>
     </div>
-    <label for="profileName">Username</label>
-    <input type="text" id="profileName" value="${esc(u.name)}" disabled>
-    <label for="profileBio">Bio</label>
-    <textarea id="profileBio" disabled>${esc(u.bio)}</textarea>
+    ${u.bio ? `<p>${esc(u.bio)}</p>` : ''}
     <div class="row top-gap">
-    <button class="primary" disabled>Save profile</button>
-    <span class="meta">Profile editing coming soon.</span>
+    <label class="button" for="avatarFile">${u.avatarUrl ? 'Change avatar' : 'Upload avatar'}</label>
+    <input type="file" id="avatarFile" accept="image/jpeg,image/png,image/gif,image/webp" hidden onchange="changeAvatar(this)">
+    ${u.avatarUrl ? '<button class="link danger" onclick="removeAvatar()">Remove avatar</button>' : ''}
+    <span class="meta" id="avatarStatus"></span>
+    </div>
+    </div>
+
+    <div class="card">
+    <h3>Edit profile</h3>
+    <label for="profileName">Username</label>
+    <input type="text" id="profileName" value="${esc(u.name)}" maxlength="32" placeholder="3-32 lowercase letters, numbers, or _">
+    <label for="profileDisplayName">Display name</label>
+    <input type="text" id="profileDisplayName" value="${esc(u.displayName)}" maxlength="80">
+    <label for="profileBio">Bio</label>
+    <textarea id="profileBio" maxlength="500" placeholder="Tell people about yourself">${esc(u.bio)}</textarea>
+    <div class="row top-gap">
+    <button class="primary" onclick="saveProfile()">Save profile</button>
+    </div>
+    </div>
+
+    <div class="card">
+    <h3>Change password</h3>
+    <label for="currentPassword">Current password</label>
+    <input type="password" id="currentPassword" autocomplete="current-password">
+    <label for="newPassword">New password</label>
+    <input type="password" id="newPassword" autocomplete="new-password" placeholder="At least 8 characters">
+    <label for="confirmPassword">Confirm new password</label>
+    <input type="password" id="confirmPassword" autocomplete="new-password">
+    <div class="row top-gap">
+    <button class="primary" onclick="savePassword()">Change password</button>
+    <span class="meta">This logs you out everywhere else.</span>
     </div>
     </div>`;
 }
+
+async function saveProfile() {
+    try {
+        state.user = await api.updateUser({
+            username: $('profileName').value.trim(),
+            displayName: $('profileDisplayName').value.trim(),
+            bio: $('profileBio').value.trim()
+        });
+        state.success = 'Profile saved.';
+        render();
+    } catch (err) { fail(err); }
+}
+
+async function savePassword() {
+    const current = $('currentPassword').value;
+    const next = $('newPassword').value;
+    if (next !== $('confirmPassword').value) return fail(new Error('The new passwords don’t match.'));
+    try {
+        await api.changePassword(current, next);
+        state.success = 'Password changed.';
+        render();
+    } catch (err) { fail(err); }
+}
+
+async function changeAvatar(input) {
+    const file = input.files[0];
+    input.value = '';
+    if (!file) return;
+    $('avatarStatus').textContent = 'Uploading…';
+    try {
+        state.user = await api.setAvatar(file);
+        state.success = 'Avatar updated.';
+        render();
+    } catch (err) { fail(err); }
+}
+
+async function removeAvatar() {
+    try {
+        state.user = await api.removeAvatar();
+        state.success = 'Avatar removed.';
+        render();
+    } catch (err) { fail(err); }
+}
+syncStateFromLocation();
+addEventListener('popstate', () => { syncStateFromLocation(); shownPage = null; render(); });
+render();
 
 const PICO8_TEST_EMBED = 'https://www.lexaloffle.com/bbs/widget.php?pid=sotunukino-0';
 const PICO8_DOWNLOAD_URL = 'https://www.lexaloffle.com/pico-8.php';

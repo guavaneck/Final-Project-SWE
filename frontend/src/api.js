@@ -26,7 +26,17 @@ async function request(method, path, body) {
   return data;
 }
 
-const toUser = (u) => ({id: u.id, name: u.username, displayName: u.displayName, email: u.email, isDeveloper: Boolean(u.isDeveloper), bio: '', joined: null});
+// Login and register return only the basics; GET /auth/me adds bio, avatar, and createdAt.
+const toUser = (u) => ({
+  id: u.id,
+  name: u.username,
+  displayName: u.displayName,
+  email: u.email,
+  isDeveloper: Boolean(u.isDeveloper),
+  bio: u.bio ?? '',
+  joined: u.createdAt ? Date.parse(u.createdAt) : null,
+  avatarUrl: u.avatar ? u.avatar.url : null
+});
 
 const toComment = (c) => ({
   id: c.id,
@@ -110,7 +120,16 @@ const api = {
 
   // Users
   getUser: async () => toUser((await request('GET', '/auth/me')).user),
-  updateUser: async () => { throw new Error('Editing profiles is not supported yet'); },
+  updateUser: async ({username, displayName, bio}) =>
+    toUser((await request('PATCH', '/users/me', {username, displayName, bio})).user),
+  // Signs out the user's other sessions; this one stays logged in.
+  changePassword: (currentPassword, newPassword) =>
+    request('PUT', '/users/me/password', {currentPassword, newPassword}),
+  setAvatar: async (file) => {
+    const media = await api.uploadMedia(file);
+    return toUser((await request('PUT', '/users/me/avatar', {mediaId: media.id})).user);
+  },
+  removeAvatar: async () => toUser((await request('DELETE', '/users/me/avatar')).user),
   listFollowing: async () => new Set(await request('GET', '/users/me/following')),
   followUser: (id) => request('PUT', `/users/${id}/follow`),
   unfollowUser: (id) => request('DELETE', `/users/${id}/follow`),
@@ -122,9 +141,12 @@ const api = {
     title: c.name,
     desc: c.description ?? '',
     members: c._count.memberships,
+    joined: Boolean(c.viewerJoined),
     mods: []
   })),
   createCommunity: ({slug, name, description}) => request('POST', '/communities', {slug, name, description}),
+  joinCommunity: (id) => request('PUT', `/communities/${id}/membership`),
+  leaveCommunity: (id) => request('DELETE', `/communities/${id}/membership`),
 
   // Posts
   listPosts: async (communityId) => {
