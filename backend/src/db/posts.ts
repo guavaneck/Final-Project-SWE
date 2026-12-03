@@ -118,6 +118,15 @@ export function listPinnedPosts(communityId: string) {
   });
 }
 
+export function listPopularPosts() {
+  return prisma.post.findMany({
+    where: { deletedAt: null, community: { visibility: "public" } },
+    orderBy: [{ score: "desc" }, { createdAt: "desc" }, { id: "desc" }],
+    take: 50,
+    include: withPostDetails,
+  });
+}
+
 export function listHomeFeed(userId: string, limit = 20, cursor?: PageCursor) {
   return prisma.post.findMany({
     where: {

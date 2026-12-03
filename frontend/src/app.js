@@ -5,6 +5,7 @@ const state = {
     communities: [],
     following: new Set(),
     user: null,
+    shellLoaded: false,
     authMode: 'login',
     notice: null,
     success: null,
@@ -34,6 +35,7 @@ const communityName = (id) =>
     (state.communities.find((c) => c.id === id) || {}).name || String(id).slice(0, 8);
 
 function go(view, extra = {}) {
+    closeShellMenus();
     if (state.view === 'gameDev' && view !== 'gameDev') stopGame();
     clearUploads();
     resetFeed();
@@ -49,6 +51,7 @@ function pathFor(next) {
     if (next.view === 'post' && next.postId) return `/posts/${encodeURIComponent(next.postId)}`;
     if (next.view === 'analytics' && next.analyticsPostId) return `/analytics/posts/${encodeURIComponent(next.analyticsPostId)}`;
     if (next.view === 'analytics') return '/analytics';
+    if (next.view === 'popular') return '/popular';
     if (next.view === 'profile') return '/profile';
     if (next.view === 'newPost') return '/posts/new';
     if (next.view === 'newCommunity') return '/communities/new';
@@ -60,6 +63,7 @@ function stateFromPath(pathname) {
     if (pathname === '/') return { view: 'home', communityId: null, postId: null };
     if (pathname === '/game-dev') return { view: 'gameDev', communityId: null, postId: null };
     if (pathname === '/analytics') return { view: 'analytics', communityId: null, postId: null, analyticsPostId: null };
+    if (pathname === '/popular') return { view: 'popular', communityId: null, postId: null };
     if (pathname === '/profile') return { view: 'profile', communityId: null, postId: null };
     if (pathname === '/posts/new') return { view: 'newPost', communityId: null, postId: null };
     if (pathname === '/communities/new') return { view: 'newCommunity', communityId: null, postId: null };
@@ -133,65 +137,32 @@ async function render() {
     const current = ++renderCount;
     const main = $('main');
     const loggedIn = api.isLoggedIn();
-    $('q').hidden = !loggedIn;
-    $('newPostBtn').hidden = !loggedIn;
-    $('logoutBtn').hidden = !loggedIn;
-    $('newCommunityBtn').hidden = !loggedIn;
-
-    document.body.classList.toggle('game-dev-route', state.view === 'gameDev');
-    if (state.view === 'gameDev') {
-        if (loggedIn && !state.user) {
-            try { state.user = await api.getUser(); }
-            catch (err) {
-                if (err.status !== 401) throw err;
-            }
-            if (current !== renderCount) return;
-        }
-        $('userBtn').textContent = loggedIn && state.user ? 'u/' + state.user.name : 'Log in';
-        $('nav').innerHTML = '<a class="navitem active" onclick="go(\'gameDev\')">PICO-8 games</a><a class="navitem" onclick="go(\'home\')">← Forum</a>';
-        $('communities').innerHTML = '<p class="meta">Playable PICO-8 cartridges embedded as posts.</p>';
-        $('creatorStudio').innerHTML = '<p class="meta">Make a cartridge in PICO-8, publish it to Lexaloffle, and attach its embed link to a post.</p>';
-        shownPage = 'gameDev';
-        main.innerHTML = pico8GameDevView();
-        return;
-    }
-
+    updateShell(loggedIn);
     if (!loggedIn) {
         state.user = null;
+        state.shellLoaded = false;
         shownPage = null;
-        $('userBtn').textContent = 'Log in';
-        $('nav').innerHTML = '';
-        $('communities').innerHTML = '';
-        $('creatorStudio').innerHTML = '<p class="meta">Log in to view creator analytics.</p>';
-        main.innerHTML = noticeView() + authView();
+        main.innerHTML = state.view === 'gameDev' ? pico8GameDevView() : noticeView() + authView();
         return;
     }
-
-    $('nav').innerHTML =
-    `<a class="navitem ${state.view === 'home' && !state.communityId ? 'active' : ''}" onclick="go('home')">Home</a>`;
 
     const page = [state.view, state.communityId, state.postId].join('|');
     if (page !== shownPage) main.innerHTML = '<div class="empty">Loading…</div>';
 
     try {
-        if (!state.user) {
-            [state.user, state.communities, state.following] =
-                await Promise.all([api.getUser(), api.listCommunities(), api.listFollowing()]);
+        if (!state.user || !state.shellLoaded) {
+            const [user, communities, following] = await Promise.all([
+                state.user || api.getUser(), api.listCommunities(), api.listFollowing()
+            ]);
+            if (current !== renderCount) return;
+            Object.assign(state, {user, communities, following, shellLoaded: true});
+            updateShell(true);
         }
-        $('userBtn').textContent = 'u/' + state.user.name;
-        $('communities').innerHTML = [...state.communities].sort((a, b) => b.joined - a.joined).map((c) =>
-        `<a class="navitem ${state.communityId === c.id ? 'active' : ''}"
-        onclick="go('home',{communityId:${js(c.id)}})">c/${esc(c.name)}${c.joined ? ' <span class="meta">· Following</span>' : ''}</a>`
-        ).join('') || '<p class="meta">No communities yet.</p>';
-        const [html, creatorAnalytics] = await Promise.all([
-            pageView(state.user),
-            api.getCreatorAnalytics('30d')
-        ]);
+        const html = await pageView(state.user);
         if (current !== renderCount) return;
         shownPage = page;
         main.innerHTML = noticeView() + html;
         watchFeedEnd();
-        $('creatorStudio').innerHTML = creatorStudioView(creatorAnalytics);
     } catch (err) {
         if (current !== renderCount) return;
         shownPage = null;
@@ -206,13 +177,14 @@ async function render() {
 
 async function pageView(user) {
     switch (state.view) {
+        case 'popular':
         case 'home':         return feedView();
         case 'post':         return postView(user);
         case 'newPost':      return newPostView();
         case 'newCommunity': return newCommunityView();
         case 'profile':      return profileView(user);
         case 'analytics':    return analyticsView();
-        case 'gameDev':      return gameDevView();
+        case 'gameDev':      return pico8GameDevView();
     }
     return '';
 }
@@ -299,7 +271,7 @@ async function logout() {
 let feed = { key: null, posts: [], nextCursor: null, loading: false, error: null };
 let feedObserver = null;
 
-const feedKey = () => state.communityId || 'home';
+const feedKey = () => state.communityId || state.view;
 const matchesSearch = (p) => (p.title + p.body).toLowerCase().includes($('q').value.toLowerCase());
 
 function resetFeed() {
@@ -309,20 +281,23 @@ function resetFeed() {
 async function feedView() {
     if (feed.key !== feedKey()) {
         const key = feedKey();
-        const page = await api.listPosts(state.communityId);
+        const page = state.view === 'popular' ? await api.popularPosts() : await api.listPosts(state.communityId);
+        if (key !== feedKey()) return '';
         feed = { key, posts: page.posts, nextCursor: page.nextCursor, loading: false, error: null };
     }
     const posts = feed.posts.filter(matchesSearch);
     const c = state.communities.find((x) => x.id === state.communityId);
-    const header = c
-    ? `<div class="card">
-    <div class="row">
-    <h2 class="flush">c/${esc(c.name)}</h2>
-    <span class="spacer"></span>
-    <button class="${c.joined ? '' : 'primary'}" onclick="toggleMembership(${js(c.id)})">${c.joined ? 'Leave community' : 'Join community'}</button>
-    </div>
-    <p class="meta">${esc(c.desc || c.title)} · ${c.members} ${c.members === 1 ? 'member' : 'members'}</p>
-    </div>`: '';
+    const popular = state.view === 'popular';
+    const title = c ? c.title : popular ? 'Popular' : 'Home';
+    const description = c ? c.desc || 'c/' + c.name
+        : popular ? 'Top posts from public communities, ranked by score.'
+        : 'Posts from your communities and the people you follow.';
+    const header = `<section class="card feed-heading">
+      <div class="row"><h1>${esc(title)}</h1>
+        ${c ? `<span class="spacer"></span><button class="${c.joined ? '' : 'primary'}" onclick="toggleMembership(${js(c.id)})">${c.joined ? 'Leave community' : 'Join community'}</button>` : ''}
+      </div>
+      <p>${esc(description)}</p>
+    </section>`;
     const list = posts.map((p) => postCard(p)).join('')
         || (feed.posts.length ? '' : '<div class="empty">No posts yet.</div>');
     return header + `<div id="feedPosts">${list}</div><div id="feedMore">${feedMoreView()}</div>`;
@@ -511,20 +486,6 @@ async function postView(user) {
     <div class="row top-gap"><button class="primary" onclick="submitComment()">Comment</button></div>
     </div>
     <div class="card"><h3>Comments</h3>${comments}</div>`;
-}
-
-function creatorStudioView(data) {
-    const post = data.posts[0];
-    if (!post) return '<p class="meta">Publish a post to start seeing analytics.</p>';
-    return `<div class="studio-post-title">${esc(post.title)}</div>
-      <div class="meta studio-period">Most recent post · last 30 days</div>
-      <div class="studio-metrics">
-        <div><strong>${post.views}</strong><span>Views</span></div>
-        <div><strong class="up-text">${post.upvotes}</strong><span>Upvotes</span></div>
-        <div><strong class="down-text">${post.downvotes}</strong><span>Downvotes</span></div>
-        <div><strong>${post.shares}</strong><span>Shares</span></div>
-        <div><strong>${post.score}</strong><span>Score</span></div>
-      </div>`;
 }
 
 async function shareCurrentPost() {
@@ -1666,5 +1627,5 @@ function setGameControl(key, down) {
 syncStateFromLocation();
 addEventListener('keydown', (event) => forwardGameKey(event, true));
 addEventListener('keyup', (event) => forwardGameKey(event, false));
-addEventListener('popstate', () => { syncStateFromLocation(); shownPage = null; render(); });
+addEventListener('popstate', () => { closeShellMenus(); syncStateFromLocation(); shownPage = null; render(); });
 finishGoogleLogin().finally(render);

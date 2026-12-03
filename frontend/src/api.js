@@ -156,6 +156,10 @@ const api = {
     const data = await request('GET', cursor ? `${path}?cursor=${encodeURIComponent(cursor)}` : path);
     return {posts: data.posts.map((p) => toPost(p)), nextCursor: data.nextCursor ?? null};
   },
+  popularPosts: async () => {
+    const posts = await request('GET', '/posts/popular');
+    return {posts: posts.map((p) => toPost(p)), nextCursor: null};
+  },
   getPost: async (id) => {
     const [post, comments] = await Promise.all([
       request('GET', `/posts/${id}`),
