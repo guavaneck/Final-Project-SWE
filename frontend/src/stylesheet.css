@@ -83,6 +83,9 @@ header input {
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
+.card h3 a.heading-link { color: inherit; text-decoration: none; }
+.card h3 a.heading-link:hover { color: var(--accent); }
+.card h3 a.heading-link::after { content: " →"; }
 
 button {
   font: inherit;

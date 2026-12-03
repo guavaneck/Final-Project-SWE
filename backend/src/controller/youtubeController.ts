@@ -5,7 +5,12 @@ import * as youtube from "../services/youtubeService.js";
 const ranges = { "7d": 7, "30d": 30, "90d": 90, all: "all" } as const;
 
 export async function connect(req: Request, res: Response) {
-  res.json({ authorizationUrl: await youtube.startYouTubeAuthorization(authenticatedUser(req).id) });
+  try {
+    res.json({ authorizationUrl: await youtube.startYouTubeAuthorization(authenticatedUser(req).id) });
+  } catch (err) {
+    if (err instanceof youtube.YouTubeServiceError) return res.status(err.status).json({ error: err.message });
+    throw err;
+  }
 }
 
 export async function callback(req: Request, res: Response) {
