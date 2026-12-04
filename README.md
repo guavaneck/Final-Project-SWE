@@ -127,7 +127,15 @@ Only the author can edit a post or comment. The author or a moderator of its com
 
 ## Feeds
 
-Both feeds return `{ "posts": [...], "nextCursor": string | null }`, newest first. Pass `?limit=` (1-100, default 20) and, for the next page, `?cursor=` set to the previous page's `nextCursor`. `nextCursor` is `null` when there are no more posts.
+Both feeds return `{ "posts": [...], "nextCursor": string | null }`. Pass `?limit=` (1-100, default 20) and, for the next page, `?cursor=` set to the previous page's `nextCursor`. `nextCursor` is `null` when there are no more posts.
+
+Both feeds also take `?sort=`:
+
+- `hot` ranks posts by score and age together, using this formula: `hotRank = sign(score) × log10(max(|score|, 1)) + createdAt in seconds / 45000`. A post 12.5 hours newer ranks as high as one with 10 times its score. Post responses include `hotRank`, and the database updates it on every vote.
+- `new` lists the newest posts first.
+- `top` lists the highest-scoring posts first, and the newest first among ties. Add `?t=` to only include posts from the past `hour`, `day`, `week`, `month`, or `year`, or `all` (the default). Other sorts ignore `t`.
+
+Any other `sort` or `t` returns `400`. Send the same `sort` and `t` with each `cursor`. Votes cast between pages can move a post, so it may show up on two pages or on neither; the frontend skips posts it has already shown.
 
 - `GET /api/posts/feed` (authenticated) lists posts by the current user, by people they follow, and in communities they've joined.
 - `GET /api/communities/:communityId/posts` lists a community's posts. The first page (no `cursor`) also has `pinned`: the community's pinned posts, oldest pin first. Pinned posts stay in `posts` too, in their usual place.

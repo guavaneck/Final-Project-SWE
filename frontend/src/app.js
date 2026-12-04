@@ -2,6 +2,8 @@ const state = {
     view: 'home',        
     communityId: null,
     postId: null,
+    feedSort: 'hot',
+    feedRange: 'all',
     communities: [],
     following: new Set(),
     user: null,
@@ -21,6 +23,9 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const js = (s) => esc(JSON.stringify(String(s)));
 
+const FEED_SORTS = [['hot', 'Hot'], ['new', 'New'], ['top', 'Top']];
+const TOP_RANGES = [['hour', 'Past hour'], ['day', 'Today'], ['week', 'This week'], ['month', 'This month'], ['year', 'This year'], ['all', 'All time']];
+
 function timeAgo(t) {
     const mins = Math.round((Date.now() - t) / 6e4);
     if (mins < 1) return 'just now';
@@ -39,9 +44,17 @@ function go(view, extra = {}) {
     resetFeed();
     const next = { view, communityId: null, postId: null, replyTo: null, analyticsPostId: null, ...extra };
     const path = pathFor(next);
-    if (location.pathname !== path) history.pushState({}, '', path);
+    if (location.pathname + location.search !== path) history.pushState({}, '', path);
     Object.assign(state, next);
     render();
+}
+
+function feedQuery() {
+    const params = new URLSearchParams();
+    if (state.feedSort !== 'hot') params.set('sort', state.feedSort);
+    if (state.feedSort === 'top' && state.feedRange !== 'all') params.set('t', state.feedRange);
+    const query = params.toString();
+    return query ? '?' + query : '';
 }
 
 function pathFor(next) {
@@ -52,7 +65,7 @@ function pathFor(next) {
     if (next.view === 'profile') return '/profile';
     if (next.view === 'newPost') return '/posts/new';
     if (next.view === 'newCommunity') return '/communities/new';
-    if (next.view === 'home' && next.communityId) return `/communities/${encodeURIComponent(next.communityId)}`;
+    if (next.view === 'home') return (next.communityId ? `/communities/${encodeURIComponent(next.communityId)}` : '/') + feedQuery();
     return '/';
 }
 
@@ -80,6 +93,12 @@ function syncStateFromLocation() {
         return;
     }
     Object.assign(state, route, { replyTo: null });
+    if (route.view === 'home') {
+        const params = new URLSearchParams(location.search);
+        const pick = (options, value, fallback) => options.some(([v]) => v === value) ? value : fallback;
+        state.feedSort = pick(FEED_SORTS, params.get('sort'), 'hot');
+        state.feedRange = pick(TOP_RANGES, params.get('t'), 'all');
+    }
     if (route.view === 'analytics') {
         const outcome = new URLSearchParams(location.search).get('youtube');
         if (outcome) {
@@ -299,7 +318,8 @@ async function logout() {
 let feed = { key: null, posts: [], nextCursor: null, loading: false, error: null };
 let feedObserver = null;
 
-const feedKey = () => state.communityId || 'home';
+const feedKey = () => [state.communityId || 'home', state.feedSort, state.feedSort === 'top' ? state.feedRange : ''].join('|');
+const feedOrder = () => ({ sort: state.feedSort, t: state.feedRange });
 const matchesSearch = (p) => (p.title + p.body).toLowerCase().includes($('q').value.toLowerCase());
 
 function resetFeed() {
@@ -309,7 +329,7 @@ function resetFeed() {
 async function feedView() {
     if (feed.key !== feedKey()) {
         const key = feedKey();
-        const page = await api.listPosts(state.communityId);
+        const page = await api.listPosts(state.communityId, feedOrder());
         feed = { key, posts: page.posts, nextCursor: page.nextCursor, loading: false, error: null };
     }
     const posts = feed.posts.filter(matchesSearch);
@@ -323,9 +343,32 @@ async function feedView() {
     </div>
     <p class="meta">${esc(c.desc || c.title)} · ${c.members} ${c.members === 1 ? 'member' : 'members'}</p>
     </div>`: '';
+    const empty = state.feedSort === 'top' && state.feedRange !== 'all' ? 'No posts in this time range.' : 'No posts yet.';
     const list = posts.map((p) => postCard(p)).join('')
-        || (feed.posts.length ? '' : '<div class="empty">No posts yet.</div>');
-    return header + `<div id="feedPosts">${list}</div><div id="feedMore">${feedMoreView()}</div>`;
+        || (feed.posts.length ? '' : `<div class="empty">${empty}</div>`);
+    return header + feedSortView() + `<div id="feedPosts">${list}</div><div id="feedMore">${feedMoreView()}</div>`;
+}
+
+function feedSortView() {
+    const options = (list, selected) => list.map(([value, label]) =>
+        `<option value="${value}"${value === selected ? ' selected' : ''}>${label}</option>`).join('');
+    const range = state.feedSort === 'top'
+        ? `<select aria-label="Top posts from" onchange="setFeedSort('top', this.value)">${options(TOP_RANGES, state.feedRange)}</select>`
+        : '';
+    return `<div class="card row feed-sort">
+    <label for="feedSort">Sort by</label>
+    <select id="feedSort" onchange="setFeedSort(this.value)">${options(FEED_SORTS, state.feedSort)}</select>
+    ${range}
+    </div>`;
+}
+
+function setFeedSort(sort, range = state.feedRange) {
+    state.feedSort = sort;
+    state.feedRange = range;
+    const path = pathFor(state);
+    if (location.pathname + location.search !== path) history.pushState({}, '', path);
+    shownPage = null;
+    render();
 }
 
 // What sits under the posts: a button to load more, a loading line, an error with a retry, or the end.
@@ -343,7 +386,7 @@ async function loadMorePosts() {
     feed.error = null;
     if ($('feedMore')) $('feedMore').innerHTML = feedMoreView();
     try {
-        const page = await api.listPosts(state.communityId, feed.nextCursor);
+        const page = await api.listPosts(state.communityId, { ...feedOrder(), cursor: feed.nextCursor });
         if (feed.key !== key) return; // navigated away while loading
         const seen = new Set(feed.posts.map((p) => p.id));
         const added = page.posts.filter((p) => !seen.has(p.id));
