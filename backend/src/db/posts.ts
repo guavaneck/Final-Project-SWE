@@ -37,9 +37,20 @@ const withCommentDetails = {
   author: { select: { username: true } },
 } as const;
 
+export type FeedSort = "hot" | "new" | "top";
+
 export interface PageCursor {
   createdAt: Date;
   id: string;
+  score: number;
+  hotRank: number;
+}
+
+export interface FeedOptions {
+  limit?: number;
+  cursor?: PageCursor;
+  sort?: FeedSort;
+  since?: Date;
 }
 
 export interface CreatePostInput {
@@ -53,14 +64,36 @@ export interface CreatePostInput {
   mediaIds?: string[];
 }
 
-function beforeCursor(cursor?: PageCursor) {
+const feedOrder: Record<FeedSort, Prisma.PostOrderByWithRelationInput[]> = {
+  new: [{ createdAt: "desc" }, { id: "desc" }],
+  top: [{ score: "desc" }, { createdAt: "desc" }, { id: "desc" }],
+  hot: [{ hotRank: "desc" }, { id: "desc" }],
+};
+
+function afterCursor(sort: FeedSort, cursor?: PageCursor): Prisma.PostWhereInput {
   if (!cursor) return {};
-  return {
-    OR: [
-      { createdAt: { lt: cursor.createdAt } },
-      { createdAt: cursor.createdAt, id: { lt: cursor.id } },
-    ],
-  };
+  const older: Prisma.PostWhereInput[] = [
+    { createdAt: { lt: cursor.createdAt } },
+    { createdAt: cursor.createdAt, id: { lt: cursor.id } },
+  ];
+  if (sort === "new") return { OR: older };
+  if (sort === "top") {
+    return { OR: [{ score: { lt: cursor.score } }, ...older.map((where) => ({ score: cursor.score, ...where }))] };
+  }
+  return { OR: [{ hotRank: { lt: cursor.hotRank } }, { hotRank: cursor.hotRank, id: { lt: cursor.id } }] };
+}
+
+function listFeed(filter: Prisma.PostWhereInput, { limit = 20, cursor, sort = "new", since }: FeedOptions) {
+  return prisma.post.findMany({
+    where: {
+      deletedAt: null,
+      ...(since && { createdAt: { gte: since } }),
+      AND: [filter, afterCursor(sort, cursor)],
+    },
+    orderBy: feedOrder[sort],
+    take: Math.min(Math.max(limit, 1), 100),
+    include: withPostDetails,
+  });
 }
 
 // The post and its media links are written together, so a post never ends up half-attached.
@@ -100,13 +133,8 @@ export function getPostByPublicId(publicId: string) {
   return prisma.post.findFirst({ where: { publicId, deletedAt: null }, include: withPostDetails });
 }
 
-export function listCommunityPosts(communityId: string, limit = 20, cursor?: PageCursor) {
-  return prisma.post.findMany({
-    where: { communityId, deletedAt: null, ...beforeCursor(cursor) },
-    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-    take: Math.min(Math.max(limit, 1), 100),
-    include: withPostDetails,
-  });
+export function listCommunityPosts(communityId: string, options: FeedOptions = {}) {
+  return listFeed({ communityId }, options);
 }
 
 // Oldest pin first, so a newly pinned post doesn't push the others down.
@@ -119,33 +147,20 @@ export function listPinnedPosts(communityId: string) {
 }
 
 export function listPopularPosts() {
-  return prisma.post.findMany({
-    where: { deletedAt: null, community: { visibility: "public" } },
-    orderBy: [{ score: "desc" }, { createdAt: "desc" }, { id: "desc" }],
-    take: 50,
-    include: withPostDetails,
-  });
+  return listFeed({ community: { visibility: "public" } }, { limit: 50, sort: "top" });
 }
 
-export function listHomeFeed(userId: string, limit = 20, cursor?: PageCursor) {
-  return prisma.post.findMany({
-    where: {
-      deletedAt: null,
-      AND: [
-        beforeCursor(cursor),
-        {
-          OR: [
-            { authorId: userId },
-            { community: { memberships: { some: { userId } } } },
-            { author: { followers: { some: { followerId: userId } } } },
-          ],
-        },
+export function listHomeFeed(userId: string, options: FeedOptions = {}) {
+  return listFeed(
+    {
+      OR: [
+        { authorId: userId },
+        { community: { memberships: { some: { userId } } } },
+        { author: { followers: { some: { followerId: userId } } } },
       ],
     },
-    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-    take: Math.min(Math.max(limit, 1), 100),
-    include: withPostDetails,
-  });
+    options,
+  );
 }
 
 export async function updatePost(

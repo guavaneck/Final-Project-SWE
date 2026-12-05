@@ -25,9 +25,9 @@ function isNullableString(value: unknown): value is string | null | undefined {
   return value === undefined || value === null || typeof value === "string";
 }
 
-// Reads ?limit= and ?cursor= for feeds. Sends a 400 and returns null if either is invalid.
-function readPage(req: Request, res: Response) {
-  const { limit: rawLimit, cursor: rawCursor } = req.query;
+// Reads ?limit=, ?cursor=, ?sort=, and ?t= for feeds. Sends a 400 and returns null if any is invalid.
+function readPage(req: Request, res: Response): (db.FeedOptions & { limit: number }) | null {
+  const { limit: rawLimit, cursor: rawCursor, sort, t } = req.query;
 
   const limit = rawLimit === undefined ? DEFAULT_PAGE_SIZE : Number(rawLimit);
   if (!Number.isInteger(limit) || limit < 1 || limit > MAX_PAGE_SIZE) {
@@ -35,13 +35,19 @@ function readPage(req: Request, res: Response) {
     return null;
   }
 
-  if (rawCursor === undefined) return { limit, cursor: undefined };
+  const order = postService.parseFeedSort(sort, t);
+  if ("error" in order) {
+    res.status(400).json({ error: order.error });
+    return null;
+  }
+
+  if (rawCursor === undefined) return { limit, ...order };
   const cursor = typeof rawCursor === "string" ? postService.decodeCursor(rawCursor) : null;
   if (!cursor) {
     res.status(400).json({ error: "cursor is invalid" });
     return null;
   }
-  return { limit, cursor };
+  return { limit, cursor, ...order };
 }
 
 type PostList = Awaited<ReturnType<typeof db.listCommunityPosts>>;
@@ -225,13 +231,13 @@ export async function popularFeed(req: Request, res: Response) {
   res.json(await withDetails(await db.listPopularPosts(), authenticatedUser(req).id));
 }
 
-// Posts by the user, by people they follow, and in communities they've joined. Newest first.
+// Posts by the user, by people they follow, and in communities they've joined.
 export async function homeFeed(req: Request, res: Response) {
   const userId = authenticatedUser(req).id;
   const page = readPage(req, res);
   if (!page) return;
 
-  await sendPage(res, await db.listHomeFeed(userId, page.limit, page.cursor), page.limit, userId);
+  await sendPage(res, await db.listHomeFeed(userId, page), page.limit, userId);
 }
 
 //GET /api/communities/:communityId/posts
@@ -246,7 +252,7 @@ export async function communityFeed(req: Request<{ communityId: string }>, res: 
 
   const viewerId = req.auth?.user.id;
   const pinned = page.cursor ? undefined : { pinned: await withDetails(await db.listPinnedPosts(communityId), viewerId) };
-  await sendPage(res, await db.listCommunityPosts(communityId, page.limit, page.cursor), page.limit, viewerId, pinned);
+  await sendPage(res, await db.listCommunityPosts(communityId, page), page.limit, viewerId, pinned);
 }
 
 // Sends a 403 and returns false if the user doesn't moderate the post's community.

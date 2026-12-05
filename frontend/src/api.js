@@ -150,11 +150,16 @@ const api = {
   leaveCommunity: (id) => request('DELETE', `/communities/${id}/membership`),
 
   // Posts
-  // One page of a feed, newest first. Pass the previous page's nextCursor to get the next one;
-  // nextCursor is null on the last page.
-  listPosts: async (communityId, cursor) => {
+  // One page of a feed, sorted by sort ('hot', 'new', or 'top'; t is the time range for 'top').
+  // Pass the previous page's nextCursor to get the next one; nextCursor is null on the last page.
+  listPosts: async (communityId, {cursor, sort, t} = {}) => {
     const path = communityId ? `/communities/${communityId}/posts` : '/posts/feed';
-    const data = await request('GET', cursor ? `${path}?cursor=${encodeURIComponent(cursor)}` : path);
+    const params = new URLSearchParams();
+    if (sort) params.set('sort', sort);
+    if (sort === 'top' && t) params.set('t', t);
+    if (cursor) params.set('cursor', cursor);
+    const query = params.toString();
+    const data = await request('GET', query ? `${path}?${query}` : path);
     return {posts: data.posts.map((p) => toPost(p)), nextCursor: data.nextCursor ?? null};
   },
   popularPosts: async () => {
