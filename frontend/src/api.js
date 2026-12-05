@@ -120,6 +120,7 @@ const api = {
 
   // Users
   getUser: async () => toUser((await request('GET', '/auth/me')).user),
+  getPublicUser: async (username) => toUser((await request('GET', `/users/${encodeURIComponent(username)}`)).user),
   updateUser: async ({username, displayName, bio}) =>
     toUser((await request('PATCH', '/users/me', {username, displayName, bio})).user),
   // Signs out the user's other sessions; this one stays logged in.

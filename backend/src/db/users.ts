@@ -64,6 +64,20 @@ export function getProfile(id: string) {
   });
 }
 
+export function getPublicProfile(username: string) {
+  return prisma.user.findFirst({
+    where: { username, deletedAt: null },
+    select: {
+      id: true,
+      username: true,
+      displayName: true,
+      bio: true,
+      createdAt: true,
+      avatarMedia: { select: storedMedia },
+    },
+  });
+}
+
 // Omitted fields are left as they are; null clears the bio. Throws Prisma's P2002 if the username is taken.
 export async function updateProfile(
   id: string,

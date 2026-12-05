@@ -1,7 +1,6 @@
 // Business logic for user accounts and profiles. Knows nothing about HTTP (no req/res).
 // Belongs here: e.g. the rules for usernames and passwords, and the profile shape the API returns.
 
-import type * as db from "../db/index.js";
 import { mediaView } from "./mediaService.js";
 
 export const USERNAME = /^[a-z0-9_]{3,32}$/;
@@ -20,8 +19,8 @@ export function normalizeUsername(value: unknown): string {
   return typeof value === "string" ? value.trim().toLowerCase() : "";
 }
 
-// The signed-in user's own profile, with a temporary URL for their avatar.
-export async function profileView(user: NonNullable<Awaited<ReturnType<typeof db.getProfile>>>) {
+// A user's profile, with a temporary URL for their avatar.
+export async function profileView<T extends { avatarMedia: Parameters<typeof mediaView>[0] | null }>(user: T) {
   const { avatarMedia, ...profile } = user;
   return { ...profile, avatar: avatarMedia ? await mediaView(avatarMedia) : null };
 }
