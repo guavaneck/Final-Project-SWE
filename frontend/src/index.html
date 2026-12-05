@@ -9,25 +9,29 @@
 </head>
 <body>
   <header class="forum-bar">
-    <details id="accountMenu" class="account-menu" hidden>
-      <summary class="account-preview">
-        <span id="accountAvatar" class="avatar" aria-hidden="true"></span>
-        <span class="account-identity">
-          <strong id="accountName"></strong>
-          <small id="accountEmail"></small>
-        </span>
-      </summary>
-      <nav class="account-panel" aria-label="Account">
-        <a href="/profile">Profile</a>
-        <button type="button" disabled>Settings <small>Coming soon</small></button>
-        <a href="/analytics">Analytics</a>
-        <button type="button" onclick="logout()">Log out</button>
-      </nav>
-    </details>
-    <a class="logo" href="/">Forum</a>
+    <div class="forum-brand">
+      <a class="logo" href="/">Forum</a>
+      <button id="newPostBtn" class="primary" onclick="go('newPost')" hidden>+ Post</button>
+    </div>
     <input class="forum-search" id="q" type="search" placeholder="Search" aria-label="Search posts" oninput="render()" hidden>
-    <button id="newPostBtn" class="primary" onclick="go('newPost')" hidden>+ Post</button>
-    <button class="nav-toggle" aria-expanded="false" aria-controls="forumNav">Browse</button>
+    <div class="forum-actions">
+      <button class="nav-toggle" aria-expanded="false" aria-controls="forumNav">Browse</button>
+      <details id="accountMenu" class="account-menu" hidden>
+        <summary class="account-preview">
+          <span id="accountAvatar" class="avatar" aria-hidden="true"></span>
+          <span class="account-identity">
+            <strong id="accountName"></strong>
+            <small id="accountEmail"></small>
+          </span>
+        </summary>
+        <nav class="account-panel" aria-label="Account">
+          <a href="/profile">Profile</a>
+          <button type="button" disabled>Settings <small>Coming soon</small></button>
+          <a href="/analytics">Analytics</a>
+          <button type="button" onclick="logout()">Log out</button>
+        </nav>
+      </details>
+    </div>
   </header>
 
   <div class="forum-layout">
@@ -41,16 +45,31 @@
         <button class="navitem" onclick="go('newCommunity')"><span class="nav-plus" aria-hidden="true">+</span>Create community</button>
         <div id="communities" class="nav-group"></div>
       </section>
-      <div class="nav-group"><a class="navitem" href="/game-dev">PICO-8 games</a></div>
+      <div class="nav-group">
+        <a class="navitem" href="/game-dev">PICO-8 games</a>
+        <a class="navitem" href="/privacy">Privacy &amp; YouTube data</a>
+      </div>
     </nav>
-    <main class="forum-content" id="main"></main>
-    <aside class="forum-aside">
-      <section class="card about-card">
-        <h2 class="section-label">About</h2>
-        <p id="aboutText">Community-run forum.</p>
-        <a href="/privacy">Privacy &amp; YouTube data</a>
-      </section>
-    </aside>
+    <div class="forum-workspace">
+      <main class="forum-content" id="main"></main>
+      <aside id="forumRail" class="forum-aside" aria-label="Community information" hidden>
+        <section id="communityAbout" class="card about-card" aria-labelledby="communityAboutTitle" hidden>
+          <h2 id="communityAboutTitle" class="section-label">About</h2>
+          <dl class="community-facts">
+            <div><dt>Members</dt><dd id="communityMembers"></dd></div>
+            <div id="communityCreatedRow" hidden><dt>Created</dt><dd><time id="communityCreated"></time></dd></div>
+          </dl>
+        </section>
+        <section id="popularCommunities" class="card popular-communities" aria-labelledby="popularCommunitiesTitle" hidden>
+          <h2 id="popularCommunitiesTitle" class="section-label">Popular communities</h2>
+          <ul id="popularCommunityList" class="community-list"></ul>
+          <details id="moreCommunities" hidden>
+            <summary><span class="show-more">See more</span><span class="show-less">See fewer</span></summary>
+            <ul id="extraCommunityList" class="community-list"></ul>
+          </details>
+        </section>
+      </aside>
+    </div>
   </div>
 
   <script src="/frontend/src/api.js"></script>

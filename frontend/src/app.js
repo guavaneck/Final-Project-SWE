@@ -41,7 +41,10 @@ function go(view, extra = {}) {
     resetFeed();
     const next = { view, communityId: null, postId: null, replyTo: null, analyticsPostId: null, ...extra };
     const path = pathFor(next);
-    if (location.pathname !== path) history.pushState({}, '', path);
+    if (location.pathname !== path) {
+        history.pushState({}, '', path);
+        window.scrollTo(0, 0);
+    }
     Object.assign(state, next);
     render();
 }
@@ -287,17 +290,20 @@ async function feedView() {
     }
     const posts = feed.posts.filter(matchesSearch);
     const c = state.communities.find((x) => x.id === state.communityId);
-    const popular = state.view === 'popular';
-    const title = c ? c.title : popular ? 'Popular' : 'Home';
-    const description = c ? c.desc || 'c/' + c.name
-        : popular ? 'Top posts from public communities, ranked by score.'
-        : 'Posts from your communities and the people you follow.';
-    const header = `<section class="card feed-heading">
-      <div class="row"><h1>${esc(title)}</h1>
-        ${c ? `<span class="spacer"></span><button class="${c.joined ? '' : 'primary'}" onclick="toggleMembership(${js(c.id)})">${c.joined ? 'Leave community' : 'Join community'}</button>` : ''}
+    const header = c ? `<header class="community-banner">
+      <div class="community-banner-art" aria-hidden="true"></div>
+      <div class="community-banner-body">
+        <div class="community-banner-identity">
+          <span class="avatar community-banner-avatar" aria-hidden="true">${esc(c.name.charAt(0).toUpperCase())}</span>
+          <h1>${esc(c.title)}</h1>
+        </div>
+        <div class="row community-banner-actions">
+          <button onclick="go('newPost',{communityId:${js(c.id)}})">+ Create post</button>
+          <button class="${c.joined ? '' : 'primary'}" onclick="toggleMembership(${js(c.id)})">${c.joined ? 'Leave community' : 'Join community'}</button>
+        </div>
       </div>
-      <p>${esc(description)}</p>
-    </section>`;
+      ${c.desc ? `<p class="meta">${esc(c.desc)}</p>` : ''}
+    </header>` : '';
     const list = posts.map((p) => postCard(p)).join('')
         || (feed.posts.length ? '' : '<div class="empty">No posts yet.</div>');
     return header + `<div id="feedPosts">${list}</div><div id="feedMore">${feedMoreView()}</div>`;
@@ -521,6 +527,43 @@ function analyticsChart(post) {
     </div>`;
 }
 
+function viewsOverTime(posts, range) {
+    const dailyViews = new Map();
+    for (const post of posts) {
+        for (const {date, views} of post.series) {
+            dailyViews.set(date, (dailyViews.get(date) || 0) + views);
+        }
+    }
+    const days = [...dailyViews].sort(([a], [b]) => a.localeCompare(b));
+    const peak = Math.max(0, ...dailyViews.values());
+    let chart;
+    if (range === 'all') {
+        chart = '<p class="empty">Choose a 7, 30, or 90 day range to see daily views.</p>';
+    } else if (!peak) {
+        chart = '<p class="empty">No views recorded in this date range.</p>';
+    } else {
+        const width = 800;
+        const height = 250;
+        const points = days.map(([, count], index) =>
+            `${width * index / Math.max(1, days.length - 1)},${height * (1 - count / peak)}`
+        ).join(' ');
+        const formatDay = new Intl.DateTimeFormat(undefined, {month: 'short', day: 'numeric', timeZone: 'UTC'});
+        const first = formatDay.format(new Date(days[0][0]));
+        const last = formatDay.format(new Date(days.at(-1)[0]));
+        chart = `<div class="views-plot" role="img" aria-label="Daily post views from ${esc(first)} to ${esc(last)}. Peak: ${peak.toLocaleString()} views.">
+          <span class="views-scale" aria-hidden="true"><span>${peak.toLocaleString()}</span><span>0</span></span>
+          <svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" aria-hidden="true">
+            <polyline class="views-line" points="${points}"></polyline>
+          </svg>
+          <div class="views-dates" aria-hidden="true"><span>${esc(first)}</span><span>${esc(last)}</span></div>
+        </div>`;
+    }
+    return `<section class="card views-chart">
+      <h2>Views over time</h2>
+      <div class="views-chart-body">${chart}</div>
+    </section>`;
+}
+
 async function analyticsView() {
     const [data, youtubeStatus] = await Promise.all([
         api.getCreatorAnalytics(state.analyticsRange), api.getYouTubeStatus()
@@ -555,6 +598,7 @@ async function analyticsView() {
           ${['7d','30d','90d','all'].map((range) => `<option value="${range}"${range === state.analyticsRange ? ' selected' : ''}>${range === 'all' ? 'All time' : `Last ${range.slice(0,-1)} days`}</option>`).join('')}
         </select>
       </div>
+      ${selected ? '' : viewsOverTime(data.posts, data.range ?? state.analyticsRange)}
       <div class="metric-grid">${cards}</div>
       ${youtubePanel}
       ${selected ? `<div class="analytics-detail-actions row">
