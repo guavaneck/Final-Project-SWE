@@ -16,7 +16,7 @@ browseButton.addEventListener('click', () => {
 
 document.addEventListener('click', (event) => {
     if (!accountMenu.contains(event.target)) accountMenu.open = false;
-    const link = event.target.closest('.forum-bar a, .forum-nav a');
+    const link = event.target.closest('.forum-bar a, .forum-nav a, .forum-aside a');
     if (!link || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const route = stateFromPath(link.pathname);
     if (!route) return;
@@ -31,9 +31,32 @@ document.addEventListener('keydown', (event) => {
     closeShellMenus();
 });
 
+function updatePopularCommunities(visible) {
+    $('popularCommunities').hidden = !visible;
+    if (!visible) return;
+
+    const ranked = [...state.communities].sort((a, b) =>
+        b.members - a.members || a.name.localeCompare(b.name)
+    );
+    const entries = ranked.map((community) => {
+        const count = community.members;
+        return `<li><a class="navitem" href="/communities/${esc(encodeURIComponent(community.id))}">
+          <img src="/frontend/src/community-avatar.svg" alt="">
+          <span><strong>c/${esc(community.name)}</strong>
+            <small class="meta">${count.toLocaleString()} ${count === 1 ? 'member' : 'members'}</small></span>
+        </a></li>`;
+    });
+    $('popularCommunityList').innerHTML = entries.slice(0, 5).join('');
+    $('extraCommunityList').innerHTML = entries.slice(5).join('');
+    $('moreCommunities').hidden = entries.length <= 5;
+    if (entries.length <= 5) $('moreCommunities').open = false;
+}
+
 function updateShell(loggedIn) {
     const user = loggedIn && state.user;
-    const community = loggedIn && state.communities.find((c) => c.id === state.communityId);
+    const community = loggedIn && state.view === 'home'
+        ? state.communities.find((c) => c.id === state.communityId)
+        : null;
     document.body.classList.toggle('signed-out', !loggedIn);
     for (const id of ['q', 'newPostBtn', 'popularLink', 'communityNav']) $(id).hidden = !loggedIn;
     accountMenu.hidden = !user;
@@ -41,15 +64,28 @@ function updateShell(loggedIn) {
     $('accountName').textContent = user ? user.name : '';
     $('accountEmail').textContent = user ? user.email : '';
     $('accountAvatar').textContent = user ? user.name.charAt(0).toUpperCase() : '';
-    $('aboutText').textContent = community
-        ? `c/${community.name} · ${community.members} ${community.members === 1 ? 'member' : 'members'}`
-        : 'Community-run forum.';
+    const showPopular = loggedIn && state.communities.length > 0
+        && (state.view === 'home' || state.view === 'popular');
+    $('forumRail').hidden = !community && !showPopular;
+    updatePopularCommunities(showPopular);
+    $('communityAbout').hidden = !community;
+    if (community) {
+        $('communityMembers').textContent = community.members.toLocaleString();
+        $('communityCreatedRow').hidden = !community.createdAt;
+        if (community.createdAt) {
+            const created = $('communityCreated');
+            created.dateTime = community.createdAt;
+            created.textContent = new Date(community.createdAt).toLocaleDateString(undefined, {
+                year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC'
+            });
+        }
+    }
     $('communities').innerHTML = loggedIn ? [...state.communities]
         .sort((a, b) => Number(b.joined) - Number(a.joined))
         .map((c) => `<a class="navitem" href="/communities/${esc(encodeURIComponent(c.id))}">
             <img src="/frontend/src/community-avatar.svg" alt=""><span>c/${esc(c.name)}</span>
         </a>`).join('') : '';
-    for (const link of document.querySelectorAll('.forum-nav a, .account-panel a')) {
+    for (const link of document.querySelectorAll('.forum-nav a, .account-panel a, .forum-aside a')) {
         if (link.pathname === location.pathname) link.setAttribute('aria-current', 'page');
         else link.removeAttribute('aria-current');
     }

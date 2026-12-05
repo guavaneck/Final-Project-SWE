@@ -141,6 +141,7 @@ const api = {
     title: c.name,
     desc: c.description ?? '',
     members: c._count.memberships,
+    createdAt: c.createdAt,
     joined: Boolean(c.viewerJoined),
     mods: []
   })),
