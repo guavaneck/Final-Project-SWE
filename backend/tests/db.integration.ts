@@ -51,6 +51,7 @@ import {
   setAvatar,
   updateProfile,
 } from "../src/db/index.js";
+import type { FeedOptions, PageCursor } from "../src/db/index.js";
 import { findOrCreateGoogleUser, GoogleEmailInUseError } from "../src/services/googleLoginService.js";
 
 const createdUserIds: string[] = [];
@@ -133,9 +134,9 @@ test("core social database functions", async () => {
     title: "A link",
     externalUrl: "https://example.com",
   });
-  const firstPage = await listCommunityPosts(community.id, 1);
+  const firstPage = await listCommunityPosts(community.id, { limit: 1 });
   assert.deepEqual(firstPage.map((p) => p.id), [second.id]);
-  const secondPage = await listCommunityPosts(community.id, 1, firstPage[0]);
+  const secondPage = await listCommunityPosts(community.id, { limit: 1, cursor: firstPage[0] });
   assert.deepEqual(secondPage.map((p) => p.id), [post.id]);
   await deletePost(second.id, bob.id);
 
@@ -165,6 +166,60 @@ test("core social database functions", async () => {
   assert.equal(await deletePost(post.id, bob.id), false);
   assert.equal(await deletePost(post.id, alice.id), true);
   assert.equal(await getPostById(post.id), null);
+});
+
+test("feed sorting", async () => {
+  const suffix = `${Date.now()}`;
+  const [author, ...voters] = await Promise.all(
+    ["writer", "voter1", "voter2", "voter3"].map((name) =>
+      createUser({
+        username: `${name}_${suffix}`,
+        email: `${name}_${suffix}@example.com`,
+        passwordHash: "test-hash",
+        displayName: name,
+      }),
+    ),
+  );
+  createdUserIds.push(author!.id, ...voters.map((v) => v.id));
+
+  const community = await createCommunity({ creatorId: author!.id, slug: `sorted-${suffix}`, name: "Sorted" });
+  createdCommunityIds.push(community.id);
+
+  const hoursAgo = (hours: number) => new Date(Date.now() - hours * 60 * 60 * 1000);
+  const addPost = async (title: string, createdAt: Date, score: number) => {
+    const post = await createPost({ authorId: author!.id, communityId: community.id, postType: "text", title, body: "x" });
+    await prisma.post.update({ where: { id: post.id }, data: { createdAt } });
+    for (const voter of voters.slice(0, score)) await setPostVote(post.id, voter.id, 1);
+    return post.id;
+  };
+  const old = await addPost("Old", hoursAgo(72), 3);
+  const mid = await addPost("Mid", hoursAgo(2), 2);
+  const tie = await addPost("Tie", hoursAgo(5), 2);
+  const fresh = await addPost("Fresh", hoursAgo(0), 0);
+
+  const hotRank = (score: number, createdAt: Date) =>
+    Math.sign(score) * Math.log10(Math.max(Math.abs(score), 1)) + createdAt.getTime() / 1000 / 45000;
+  for (const post of await listCommunityPosts(community.id)) {
+    assert.ok(Math.abs(post.hotRank - hotRank(post.score, post.createdAt)) < 1e-9, `hotRank of ${post.title}`);
+  }
+
+  const ids = async (options: FeedOptions) => (await listCommunityPosts(community.id, options)).map((p) => p.id);
+  assert.deepEqual(await ids({ sort: "new" }), [fresh, mid, tie, old]);
+  assert.deepEqual(await ids({ sort: "top" }), [old, mid, tie, fresh]);
+  assert.deepEqual(await ids({ sort: "top", since: hoursAgo(24) }), [mid, tie, fresh]);
+  assert.deepEqual(await ids({ sort: "hot" }), [mid, fresh, tie, old]);
+
+  for (const sort of ["new", "top", "hot"] as const) {
+    const paged: string[] = [];
+    let cursor: PageCursor | undefined;
+    for (;;) {
+      const [post] = await listCommunityPosts(community.id, { sort, limit: 1, cursor });
+      if (!post) break;
+      paged.push(post.id);
+      cursor = post;
+    }
+    assert.deepEqual(paged, await ids({ sort }), `paging through ${sort}`);
+  }
 });
 
 test("community membership", async () => {

@@ -74,8 +74,20 @@ model User {
   youtubeOAuthStates YoutubeOAuthState[]
   googleIdentity     GoogleIdentity?
   googleLoginCodes   GoogleLoginCode[]
+  searches          SearchQuery[]
 
   @@map("users")
+}
+
+model SearchQuery {
+  query      String   @db.VarChar(120)
+  userId     String   @map("user_id") @db.Uuid
+  searchedAt DateTime @default(now()) @map("searched_at") @db.Timestamptz
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([query, userId])
+  @@index([searchedAt])
+  @@map("search_queries")
 }
 
 model GoogleIdentity {
@@ -252,6 +264,7 @@ model Post {
   body        String?
   externalUrl String?         @map("external_url")
   score       Int             @default(0)
+  hotRank     Float           @default(0) @map("hot_rank")
   // Set when a moderator pins the post to the top of its community.
   pinnedAt    DateTime?       @map("pinned_at") @db.Timestamptz
   createdAt   DateTime        @default(now()) @map("created_at") @db.Timestamptz
@@ -267,6 +280,8 @@ model Post {
   media       PostMedia[]
 
   @@index([communityId, createdAt(sort: Desc), id(sort: Desc)])
+  @@index([communityId, hotRank(sort: Desc), id(sort: Desc)])
+  @@index([communityId, score(sort: Desc), createdAt(sort: Desc), id(sort: Desc)])
   @@index([authorId, createdAt(sort: Desc), id(sort: Desc)])
   @@index([communityId, pinnedAt])
   @@map("posts")
