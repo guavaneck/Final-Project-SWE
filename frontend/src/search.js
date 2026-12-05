@@ -4,6 +4,10 @@ const searchPanel = document.getElementById('searchPanel');
 const searchOptions = document.getElementById('searchOptions');
 const searchStatus = document.getElementById('searchStatus');
 const searchSubmit = forumSearch.querySelector('.search-submit');
+const trendIcon = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+    stroke-linecap="round" stroke-linejoin="round" focusable="false">
+    <path d="M3 17l6-6 4 4 8-8m-6 0h6v6"/>
+</svg>`;
 let searchRequest;
 let searchTimer;
 let activeSuggestion = -1;
@@ -39,7 +43,7 @@ function showSearchStatus(message) {
 
 function showSearchSuggestions(query, {trending, communities, posts}) {
     const groups = [
-        ['Trending searches', trending.map((term) => ({title: term, term, icon: '↗'}))],
+        ['Trending searches', trending.map((term) => ({title: term, term}))],
         [query ? 'Communities' : 'Popular communities', communities.map((c) => ({title: `c/${c.slug}`, detail: c.name, href: `/communities/${c.id}`, icon: c.slug.charAt(0).toUpperCase()}))],
         ['Posts', posts.map((post) => ({title: post.title, detail: `c/${post.community}`, href: `/posts/${post.id}`, icon: '≡'}))]
     ];
@@ -49,7 +53,7 @@ function showSearchSuggestions(query, {trending, communities, posts}) {
         ${items.map((item) => {
             const index = searchChoices.push(item) - 1;
             return `<div class="search-option" id="search-option-${index}" data-index="${index}" role="option" aria-selected="false">
-              <span class="search-option-icon" aria-hidden="true">${esc(item.icon)}</span>
+              <span class="search-option-icon" aria-hidden="true">${item.term ? trendIcon : esc(item.icon)}</span>
               <span class="search-option-text"><strong>${esc(item.title)}</strong>${item.detail ? `<small>${esc(item.detail)}</small>` : ''}</span>
             </div>`;
         }).join('')}

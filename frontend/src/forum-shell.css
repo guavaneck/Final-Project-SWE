@@ -131,6 +131,7 @@ html { scrollbar-gutter: stable; }
   background: var(--card);
   color: var(--accent);
 }
+.search-option-icon svg { width: 18px; height: 18px; }
 .search-option-text { display: grid; min-width: 0; }
 .search-option-text > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .search-option-text strong { font-size: 0.875rem; font-weight: 500; }
