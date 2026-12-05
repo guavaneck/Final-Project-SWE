@@ -2,6 +2,7 @@ const state = {
     view: 'home',        
     communityId: null,
     postId: null,
+    username: null,
     feedSort: 'hot',
     feedRange: 'all',
     communities: [],
@@ -27,10 +28,16 @@ const FEED_SORTS = [['hot', 'Hot'], ['new', 'New'], ['top', 'Top']];
 const TOP_RANGES = [['hour', 'Past hour'], ['day', 'Today'], ['week', 'This week'], ['month', 'This month'], ['year', 'This year'], ['all', 'All time']];
 
 function timeAgo(t) {
-    const mins = Math.round((Date.now() - t) / 6e4);
-    if (mins < 1) return 'just now';
+    const mins = Math.floor((Date.now() - t) / 6e4);
+    if (mins < 1) return 'now';
     if (mins < 60) return mins + 'm ago';
-    return Math.round(mins / 60) + 'h ago';
+    const hours = Math.floor(mins / 60);
+    if (hours < 24) return hours + 'h ago';
+    const days = Math.floor(hours / 24);
+    if (days < 30) return days + 'd ago';
+    const months = Math.floor(days / 30.4) || 1;
+    if (months < 12) return months + 'mo ago';
+    return Math.floor(days / 365) + 'y ago';
 }
 
 
@@ -38,11 +45,14 @@ function timeAgo(t) {
 const communityName = (id) =>
     (state.communities.find((c) => c.id === id) || {}).name || String(id).slice(0, 8);
 
+const userLink = (name) =>
+    `<a class="user-link" href="/u/${esc(encodeURIComponent(name))}" onclick="event.preventDefault(); go('user',{username:${js(name)}})">u/${esc(name)}</a>`;
+
 function go(view, extra = {}) {
     if (state.view === 'gameDev' && view !== 'gameDev') stopGame();
     clearUploads();
     resetFeed();
-    const next = { view, communityId: null, postId: null, replyTo: null, analyticsPostId: null, ...extra };
+    const next = { view, communityId: null, postId: null, username: null, replyTo: null, analyticsPostId: null, ...extra };
     const path = pathFor(next);
     if (location.pathname + location.search !== path) history.pushState({}, '', path);
     Object.assign(state, next);
@@ -63,6 +73,7 @@ function pathFor(next) {
     if (next.view === 'analytics' && next.analyticsPostId) return `/analytics/posts/${encodeURIComponent(next.analyticsPostId)}`;
     if (next.view === 'analytics') return '/analytics';
     if (next.view === 'profile') return '/profile';
+    if (next.view === 'user' && next.username) return `/u/${encodeURIComponent(next.username)}`;
     if (next.view === 'newPost') return '/posts/new';
     if (next.view === 'newCommunity') return '/communities/new';
     if (next.view === 'home') return (next.communityId ? `/communities/${encodeURIComponent(next.communityId)}` : '/') + feedQuery();
@@ -82,6 +93,8 @@ function stateFromPath(pathname) {
     if (analyticsPost) return { view: 'analytics', communityId: null, postId: null, analyticsPostId: analyticsPost[1] };
     const community = /^\/communities\/([0-9a-f-]{36})$/i.exec(pathname);
     if (community) return { view: 'home', communityId: community[1], postId: null };
+    const user = /^\/u\/([a-z0-9_]{3,32})$/i.exec(pathname);
+    if (user) return { view: 'user', communityId: null, postId: null, username: user[1].toLowerCase() };
     return null;
 }
 
@@ -189,7 +202,7 @@ async function render() {
     $('nav').innerHTML =
     `<a class="navitem ${state.view === 'home' && !state.communityId ? 'active' : ''}" onclick="go('home')">Home</a>`;
 
-    const page = [state.view, state.communityId, state.postId].join('|');
+    const page = [state.view, state.communityId, state.postId, state.username].join('|');
     if (page !== shownPage) main.innerHTML = '<div class="empty">Loading…</div>';
 
     try {
@@ -230,6 +243,7 @@ async function pageView(user) {
         case 'newPost':      return newPostView();
         case 'newCommunity': return newCommunityView();
         case 'profile':      return profileView(user);
+        case 'user':         return userView(user);
         case 'analytics':    return analyticsView();
         case 'gameDev':      return gameDevView();
     }
@@ -433,7 +447,7 @@ function postCard(p, full = false) {
     <div>
     <div class="meta">
     <span class="tag">c/${esc(communityName(p.communityId))}</span>
-    u/${esc(p.author)} ${followButton(p.authorId)}· ${timeAgo(p.created)}
+    ${userLink(p.author)} ${followButton(p.authorId)}· ${timeAgo(p.created)}
     </div>
     <h2 onclick="${open}">${esc(p.title)}</h2>
     ${link}
@@ -711,7 +725,7 @@ function commentView(c) {
     <button onclick="setReplyTo(null)">Cancel</button>
     </div>` : '';
     return `<div class="comment">
-    <div class="meta">u/${esc(c.author)} ${c.deleted ? '' : followButton(c.authorId)}· ${timeAgo(c.created)}</div>
+    <div class="meta">${userLink(c.author)} ${c.deleted ? '' : followButton(c.authorId)}· ${timeAgo(c.created)}</div>
     ${esc(c.body)}
     ${c.deleted ? '' : `<div class="meta row">
     <span class="votes inline" data-comment-vote="${esc(c.id)}" data-vote="${c.vote}">${voteButtons(c, `voteComment(${js(c.id)},`)}</span>
@@ -962,6 +976,24 @@ function avatarView(u, size = '') {
         : `<span class="avatar ${size}">${esc(u.name[0] || '?').toUpperCase()}</span>`;
 }
 
+async function userView(viewer) {
+    const u = await api.getPublicUser(state.username);
+    const joined = u.joined
+        ? ` · Joined ${new Date(u.joined).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}` : '';
+    return `
+    <div class="card">
+    <div class="row">
+    ${avatarView(u, 'lg')}
+    <div>
+    <h2 class="flush">u/${esc(u.name)}</h2>
+    <div class="meta">${esc(u.displayName)}${joined} ${followButton(u.id)}</div>
+    </div>
+    </div>
+    ${u.bio ? `<p>${esc(u.bio)}</p>` : ''}
+    ${u.id === viewer.id ? `<div class="row top-gap"><button onclick="go('profile')">Edit profile</button></div>` : ''}
+    </div>`;
+}
+
 function profileView(u) {
     const joined = u.joined
         ? ` · Joined ${new Date(u.joined).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}` : '';
@@ -973,6 +1005,8 @@ function profileView(u) {
     <h2 class="flush">u/${esc(u.name)}</h2>
     <div class="meta">${esc(u.displayName)} · ${esc(u.email)}${joined}</div>
     </div>
+    <span class="spacer"></span>
+    <button class="link" onclick="go('user',{username:${js(u.name)}})">View public profile</button>
     </div>
     ${u.bio ? `<p>${esc(u.bio)}</p>` : ''}
     <div class="row top-gap">

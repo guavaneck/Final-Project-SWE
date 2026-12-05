@@ -37,7 +37,7 @@ app.get("/analytics/posts/:postId", (_req, res) => {
 app.get("/posts/:postId", (_req, res) => {
   res.sendFile(path.join(frontendDir, "index.html"));
 });
-app.get(["/profile", "/communities/:communityId"], (_req, res) => {
+app.get(["/profile", "/communities/:communityId", "/u/:username"], (_req, res) => {
   res.sendFile(path.join(frontendDir, "index.html"));
 });
 

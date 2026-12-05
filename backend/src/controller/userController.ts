@@ -14,6 +14,14 @@ export async function sendProfile(res: Response, userId: string) {
   res.json({ user: await userService.profileView(user) });
 }
 
+//GET /api/users/:username
+export async function getPublicProfile(req: Request<{ username: string }>, res: Response) {
+  const username = userService.normalizeUsername(req.params.username);
+  const user = userService.USERNAME.test(username) ? await db.getPublicProfile(username) : null;
+  if (!user) return res.status(404).json({ error: "User not found" });
+  res.json({ user: await userService.profileView(user) });
+}
+
 //PATCH /api/users/me
 // Accepts any of username, displayName, and bio. Omitted fields stay the same; null or "" clears the bio.
 export async function updateMe(req: Request, res: Response) {
