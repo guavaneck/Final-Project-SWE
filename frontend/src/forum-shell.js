@@ -3,12 +3,14 @@ const accountMenu = document.getElementById('accountMenu');
 const browseButton = document.querySelector('.nav-toggle');
 
 function closeShellMenus() {
+    closeForumSearch();
     accountMenu.open = false;
     browseButton.setAttribute('aria-expanded', 'false');
     $('forumNav').classList.remove('is-open');
 }
 
 browseButton.addEventListener('click', () => {
+    closeForumSearch();
     const open = $('forumNav').classList.toggle('is-open');
     browseButton.setAttribute('aria-expanded', String(open));
     accountMenu.open = false;
@@ -16,7 +18,7 @@ browseButton.addEventListener('click', () => {
 
 document.addEventListener('click', (event) => {
     if (!accountMenu.contains(event.target)) accountMenu.open = false;
-    const link = event.target.closest('.forum-bar a, .forum-nav a, .forum-aside a');
+    const link = event.target.closest('.forum-bar a, .forum-nav a, .forum-aside a, a.search-result');
     if (!link || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const route = stateFromPath(link.pathname);
     if (!route) return;
@@ -58,7 +60,8 @@ function updateShell(loggedIn) {
         ? state.communities.find((c) => c.id === state.communityId)
         : null;
     document.body.classList.toggle('signed-out', !loggedIn);
-    for (const id of ['q', 'newPostBtn', 'popularLink', 'communityNav']) $(id).hidden = !loggedIn;
+    for (const id of ['forumSearch', 'newPostBtn', 'popularLink', 'communityNav']) $(id).hidden = !loggedIn;
+    if (!loggedIn) closeForumSearch();
     accountMenu.hidden = !user;
     if (!user) accountMenu.open = false;
     $('accountName').textContent = user ? user.name : '';
