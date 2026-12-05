@@ -227,7 +227,10 @@ export async function deletePost(req: Request<{ postId: string }>, res: Response
   res.status(204).end();
 }
 
-//GET /api/posts/feed
+export async function popularFeed(req: Request, res: Response) {
+  res.json(await withDetails(await db.listPopularPosts(), authenticatedUser(req).id));
+}
+
 // Posts by the user, by people they follow, and in communities they've joined.
 export async function homeFeed(req: Request, res: Response) {
   const userId = authenticatedUser(req).id;

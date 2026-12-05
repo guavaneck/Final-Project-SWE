@@ -5,48 +5,75 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Forum</title>
   <link rel="stylesheet" href="/frontend/src/stylesheet.css">
+  <link rel="stylesheet" href="/frontend/src/forum-shell.css">
 </head>
 <body>
-
-  <header>
-    <span class="logo" onclick="go('home')">Forum</span>
-    <input id="q" type="search" placeholder="Search posts…" oninput="render()">
-    <span class="spacer"></span>
-    <button id="gameDevBtn" onclick="go('gameDev')">PICO-8</button>
-    <button id="newPostBtn" class="primary" onclick="go('newPost')">+ Post</button>
-    <button id="userBtn" onclick="go('profile')"></button>
-    <button id="logoutBtn" onclick="logout()">Log out</button>
+  <header class="forum-bar">
+    <div class="forum-brand">
+      <a class="logo" href="/">Forum</a>
+      <button id="newPostBtn" class="primary" onclick="go('newPost')" hidden>+ Post</button>
+    </div>
+    <input class="forum-search" id="q" type="search" placeholder="Search" aria-label="Search posts" oninput="render()" hidden>
+    <div class="forum-actions">
+      <button class="nav-toggle" aria-expanded="false" aria-controls="forumNav">Browse</button>
+      <details id="accountMenu" class="account-menu" hidden>
+        <summary class="account-preview">
+          <span id="accountAvatar" class="avatar" aria-hidden="true"></span>
+          <span class="account-identity">
+            <strong id="accountName"></strong>
+            <small id="accountEmail"></small>
+          </span>
+        </summary>
+        <nav class="account-panel" aria-label="Account">
+          <a href="/profile">Profile</a>
+          <button type="button" disabled>Settings <small>Coming soon</small></button>
+          <a href="/analytics">Analytics</a>
+          <button type="button" onclick="logout()">Log out</button>
+        </nav>
+      </details>
+    </div>
   </header>
 
-  <div class="layout">
-    <aside class="side">
-      <div class="card">
-        <h3>Feeds</h3>
-        <div id="nav"></div>
+  <div class="forum-layout">
+    <nav class="forum-nav" id="forumNav" aria-label="Forum">
+      <div class="nav-group">
+        <a class="navitem" href="/">Home</a>
+        <a class="navitem" id="popularLink" href="/popular" hidden>Popular</a>
       </div>
-      <div class="card">
-        <h3>Communities</h3>
-        <div id="communities"></div>
-        <button id="newCommunityBtn" class="full" onclick="go('newCommunity')">+ Create community</button>
+      <section id="communityNav" class="nav-group" aria-labelledby="communitiesTitle" hidden>
+        <h2 id="communitiesTitle" class="section-label">Communities</h2>
+        <button class="navitem" onclick="go('newCommunity')"><span class="nav-plus" aria-hidden="true">+</span>Create community</button>
+        <div id="communities" class="nav-group"></div>
+      </section>
+      <div class="nav-group">
+        <a class="navitem" href="/game-dev">PICO-8 games</a>
+        <a class="navitem" href="/privacy">Privacy &amp; YouTube data</a>
       </div>
-    </aside>
-
-    <main id="main"></main>
-
-    <aside class="side">
-      <div class="card">
-        <h3>About</h3>
-        <p class="meta">Community-run forum.</p>
-        <a class="meta" href="/privacy">Privacy &amp; YouTube data</a>
-      </div>
-      <div class="card">
-        <h3><a class="heading-link" href="/analytics" onclick="event.preventDefault(); go('analytics')">Creator Studio</a></h3>
-        <div id="creatorStudio"><p class="meta">Log in to view creator analytics.</p></div>
-      </div>
-    </aside>
+    </nav>
+    <div class="forum-workspace">
+      <main class="forum-content" id="main"></main>
+      <aside id="forumRail" class="forum-aside" aria-label="Community information" hidden>
+        <section id="communityAbout" class="card about-card" aria-labelledby="communityAboutTitle" hidden>
+          <h2 id="communityAboutTitle" class="section-label">About</h2>
+          <dl class="community-facts">
+            <div><dt>Members</dt><dd id="communityMembers"></dd></div>
+            <div id="communityCreatedRow" hidden><dt>Created</dt><dd><time id="communityCreated"></time></dd></div>
+          </dl>
+        </section>
+        <section id="popularCommunities" class="card popular-communities" aria-labelledby="popularCommunitiesTitle" hidden>
+          <h2 id="popularCommunitiesTitle" class="section-label">Popular communities</h2>
+          <ul id="popularCommunityList" class="community-list"></ul>
+          <details id="moreCommunities" hidden>
+            <summary><span class="show-more">See more</span><span class="show-less">See fewer</span></summary>
+            <ul id="extraCommunityList" class="community-list"></ul>
+          </details>
+        </section>
+      </aside>
+    </div>
   </div>
 
   <script src="/frontend/src/api.js"></script>
+  <script src="/frontend/src/forum-shell.js"></script>
   <script src="/frontend/src/app.js"></script>
 </body>
 </html>

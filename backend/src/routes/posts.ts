@@ -9,6 +9,7 @@ import * as analytics from "../controller/analyticsController.js";
 const router = Router();
 
 // Before /:postId, which would otherwise match "feed".
+router.get("/popular", requireAuth, posts.popularFeed);
 router.get("/feed", requireAuth, posts.homeFeed);
 
 router.get("/:postId", optionalAuth, posts.getPost);

@@ -146,6 +146,10 @@ export function listPinnedPosts(communityId: string) {
   });
 }
 
+export function listPopularPosts() {
+  return listFeed({ community: { visibility: "public" } }, { limit: 50, sort: "top" });
+}
+
 export function listHomeFeed(userId: string, options: FeedOptions = {}) {
   return listFeed(
     {

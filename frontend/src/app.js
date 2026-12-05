@@ -7,6 +7,7 @@ const state = {
     communities: [],
     following: new Set(),
     user: null,
+    shellLoaded: false,
     authMode: 'login',
     notice: null,
     success: null,
@@ -39,12 +40,16 @@ const communityName = (id) =>
     (state.communities.find((c) => c.id === id) || {}).name || String(id).slice(0, 8);
 
 function go(view, extra = {}) {
+    closeShellMenus();
     if (state.view === 'gameDev' && view !== 'gameDev') stopGame();
     clearUploads();
     resetFeed();
     const next = { view, communityId: null, postId: null, replyTo: null, analyticsPostId: null, ...extra };
     const path = pathFor(next);
-    if (location.pathname + location.search !== path) history.pushState({}, '', path);
+    if (location.pathname + location.search !== path) {
+        history.pushState({}, '', path);
+        window.scrollTo(0, 0);
+    }
     Object.assign(state, next);
     render();
 }
@@ -62,6 +67,7 @@ function pathFor(next) {
     if (next.view === 'post' && next.postId) return `/posts/${encodeURIComponent(next.postId)}`;
     if (next.view === 'analytics' && next.analyticsPostId) return `/analytics/posts/${encodeURIComponent(next.analyticsPostId)}`;
     if (next.view === 'analytics') return '/analytics';
+    if (next.view === 'popular') return '/popular';
     if (next.view === 'profile') return '/profile';
     if (next.view === 'newPost') return '/posts/new';
     if (next.view === 'newCommunity') return '/communities/new';
@@ -73,6 +79,7 @@ function stateFromPath(pathname) {
     if (pathname === '/') return { view: 'home', communityId: null, postId: null };
     if (pathname === '/game-dev') return { view: 'gameDev', communityId: null, postId: null };
     if (pathname === '/analytics') return { view: 'analytics', communityId: null, postId: null, analyticsPostId: null };
+    if (pathname === '/popular') return { view: 'popular', communityId: null, postId: null };
     if (pathname === '/profile') return { view: 'profile', communityId: null, postId: null };
     if (pathname === '/posts/new') return { view: 'newPost', communityId: null, postId: null };
     if (pathname === '/communities/new') return { view: 'newCommunity', communityId: null, postId: null };
@@ -148,69 +155,46 @@ function fail(err) {
 let renderCount = 0;
 let shownPage = null;
 
+function replaceMain(html) {
+    const main = $('main');
+    const sortControl = main.querySelector('.feed-sort :focus')?.id;
+    main.innerHTML = html;
+    if (sortControl) $(sortControl)?.focus({ preventScroll: true });
+}
+
 async function render() {
     const current = ++renderCount;
     const main = $('main');
     const loggedIn = api.isLoggedIn();
-    $('q').hidden = !loggedIn;
-    $('newPostBtn').hidden = !loggedIn;
-    $('logoutBtn').hidden = !loggedIn;
-    $('newCommunityBtn').hidden = !loggedIn;
-
-    document.body.classList.toggle('game-dev-route', state.view === 'gameDev');
-    if (state.view === 'gameDev') {
-        if (loggedIn && !state.user) {
-            try { state.user = await api.getUser(); }
-            catch (err) {
-                if (err.status !== 401) throw err;
-            }
-            if (current !== renderCount) return;
-        }
-        $('userBtn').textContent = loggedIn && state.user ? 'u/' + state.user.name : 'Log in';
-        $('nav').innerHTML = '<a class="navitem active" onclick="go(\'gameDev\')">PICO-8 games</a><a class="navitem" onclick="go(\'home\')">← Forum</a>';
-        $('communities').innerHTML = '<p class="meta">Playable PICO-8 cartridges embedded as posts.</p>';
-        $('creatorStudio').innerHTML = '<p class="meta">Make a cartridge in PICO-8, publish it to Lexaloffle, and attach its embed link to a post.</p>';
-        shownPage = 'gameDev';
-        main.innerHTML = pico8GameDevView();
-        return;
-    }
-
+    updateShell(loggedIn);
     if (!loggedIn) {
         state.user = null;
+        state.shellLoaded = false;
         shownPage = null;
-        $('userBtn').textContent = 'Log in';
-        $('nav').innerHTML = '';
-        $('communities').innerHTML = '';
-        $('creatorStudio').innerHTML = '<p class="meta">Log in to view creator analytics.</p>';
-        main.innerHTML = noticeView() + authView();
+        main.innerHTML = state.view === 'gameDev' ? pico8GameDevView() : noticeView() + authView();
         return;
     }
 
-    $('nav').innerHTML =
-    `<a class="navitem ${state.view === 'home' && !state.communityId ? 'active' : ''}" onclick="go('home')">Home</a>`;
-
-    const page = [state.view, state.communityId, state.postId].join('|');
-    if (page !== shownPage) main.innerHTML = '<div class="empty">Loading…</div>';
+    const page = state.view === 'home' ? feedKey() : [state.view, state.communityId, state.postId].join('|');
+    if (page !== shownPage) {
+        const heading = state.view === 'home' ? feedHeadingView() : '';
+        replaceMain(heading + '<div class="empty" role="status">Loading…</div>');
+    }
 
     try {
-        if (!state.user) {
-            [state.user, state.communities, state.following] =
-                await Promise.all([api.getUser(), api.listCommunities(), api.listFollowing()]);
+        if (!state.user || !state.shellLoaded) {
+            const [user, communities, following] = await Promise.all([
+                state.user || api.getUser(), api.listCommunities(), api.listFollowing()
+            ]);
+            if (current !== renderCount) return;
+            Object.assign(state, {user, communities, following, shellLoaded: true});
+            updateShell(true);
         }
-        $('userBtn').textContent = 'u/' + state.user.name;
-        $('communities').innerHTML = [...state.communities].sort((a, b) => b.joined - a.joined).map((c) =>
-        `<a class="navitem ${state.communityId === c.id ? 'active' : ''}"
-        onclick="go('home',{communityId:${js(c.id)}})">c/${esc(c.name)}${c.joined ? ' <span class="meta">· Following</span>' : ''}</a>`
-        ).join('') || '<p class="meta">No communities yet.</p>';
-        const [html, creatorAnalytics] = await Promise.all([
-            pageView(state.user),
-            api.getCreatorAnalytics('30d')
-        ]);
+        const html = await pageView(state.user);
         if (current !== renderCount) return;
         shownPage = page;
-        main.innerHTML = noticeView() + html;
+        replaceMain(noticeView() + html);
         watchFeedEnd();
-        $('creatorStudio').innerHTML = creatorStudioView(creatorAnalytics);
     } catch (err) {
         if (current !== renderCount) return;
         shownPage = null;
@@ -225,13 +209,14 @@ async function render() {
 
 async function pageView(user) {
     switch (state.view) {
+        case 'popular':
         case 'home':         return feedView();
         case 'post':         return postView(user);
         case 'newPost':      return newPostView();
         case 'newCommunity': return newCommunityView();
         case 'profile':      return profileView(user);
         case 'analytics':    return analyticsView();
-        case 'gameDev':      return gameDevView();
+        case 'gameDev':      return pico8GameDevView();
     }
     return '';
 }
@@ -318,56 +303,72 @@ async function logout() {
 let feed = { key: null, posts: [], nextCursor: null, loading: false, error: null };
 let feedObserver = null;
 
-const feedKey = () => [state.communityId || 'home', state.feedSort, state.feedSort === 'top' ? state.feedRange : ''].join('|');
+const feedKey = () => state.view === 'home'
+    ? [state.view, state.communityId, state.feedSort, state.feedSort === 'top' ? state.feedRange : ''].join('|')
+    : state.view;
 const feedOrder = () => ({ sort: state.feedSort, t: state.feedRange });
 const matchesSearch = (p) => (p.title + p.body).toLowerCase().includes($('q').value.toLowerCase());
 
 function resetFeed() {
+    feedObserver?.disconnect();
+    feedObserver = null;
     feed = { key: null, posts: [], nextCursor: null, loading: false, error: null };
 }
 
 async function feedView() {
-    if (feed.key !== feedKey()) {
-        const key = feedKey();
-        const page = await api.listPosts(state.communityId, feedOrder());
+    const key = feedKey();
+    const popular = state.view === 'popular';
+    if (feed.key !== key) {
+        const current = renderCount;
+        const page = popular ? await api.popularPosts() : await api.listPosts(state.communityId, feedOrder());
+        if (current !== renderCount) return '';
         feed = { key, posts: page.posts, nextCursor: page.nextCursor, loading: false, error: null };
     }
-    const posts = feed.posts.filter(matchesSearch);
-    const c = state.communities.find((x) => x.id === state.communityId);
-    const header = c
-    ? `<div class="card">
-    <div class="row">
-    <h2 class="flush">c/${esc(c.name)}</h2>
-    <span class="spacer"></span>
-    <button class="${c.joined ? '' : 'primary'}" onclick="toggleMembership(${js(c.id)})">${c.joined ? 'Leave community' : 'Join community'}</button>
-    </div>
-    <p class="meta">${esc(c.desc || c.title)} · ${c.members} ${c.members === 1 ? 'member' : 'members'}</p>
-    </div>`: '';
-    const empty = state.feedSort === 'top' && state.feedRange !== 'all' ? 'No posts in this time range.' : 'No posts yet.';
-    const list = posts.map((p) => postCard(p)).join('')
+    const empty = !popular && state.feedSort === 'top' && state.feedRange !== 'all'
+        ? 'No posts in this time range.'
+        : 'No posts yet.';
+    const list = feed.posts.filter(matchesSearch).map((p) => postCard(p)).join('')
         || (feed.posts.length ? '' : `<div class="empty">${empty}</div>`);
-    return header + feedSortView() + `<div id="feedPosts">${list}</div><div id="feedMore">${feedMoreView()}</div>`;
+    return (popular ? '' : feedHeadingView()) + `<div id="feedPosts">${list}</div><div id="feedMore">${feedMoreView()}</div>`;
+}
+
+function feedHeadingView() {
+    const c = state.communities.find((x) => x.id === state.communityId);
+    const header = c ? `<header class="community-banner">
+      <div class="community-banner-art" aria-hidden="true"></div>
+      <div class="community-banner-body">
+        <div class="community-banner-identity">
+          <span class="avatar community-banner-avatar" aria-hidden="true">${esc(c.name.charAt(0).toUpperCase())}</span>
+          <h1>${esc(c.title)}</h1>
+        </div>
+        <div class="row community-banner-actions">
+          <button onclick="go('newPost',{communityId:${js(c.id)}})">+ Create post</button>
+          <button class="${c.joined ? '' : 'primary'}" onclick="toggleMembership(${js(c.id)})">${c.joined ? 'Leave community' : 'Join community'}</button>
+        </div>
+      </div>
+      ${c.desc ? `<p class="meta">${esc(c.desc)}</p>` : ''}
+    </header>` : '';
+    return header + feedSortView();
 }
 
 function feedSortView() {
-    const options = (list, selected) => list.map(([value, label]) =>
-        `<option value="${value}"${value === selected ? ' selected' : ''}>${label}</option>`).join('');
+    const buttons = FEED_SORTS.map(([value, label]) =>
+        `<button id="feed-sort-${value}" type="button" aria-pressed="${value === state.feedSort}" onclick="setFeedSort('${value}')">${label}</button>`).join('');
     const range = state.feedSort === 'top'
-        ? `<select aria-label="Top posts from" onchange="setFeedSort('top', this.value)">${options(TOP_RANGES, state.feedRange)}</select>`
+        ? `<select id="feed-range" aria-label="Top posts from" onchange="setFeedSort('top', this.value)">
+            ${TOP_RANGES.map(([value, label]) => `<option value="${value}"${value === state.feedRange ? ' selected' : ''}>${label}</option>`).join('')}
+          </select>`
         : '';
-    return `<div class="card row feed-sort">
-    <label for="feedSort">Sort by</label>
-    <select id="feedSort" onchange="setFeedSort(this.value)">${options(FEED_SORTS, state.feedSort)}</select>
-    ${range}
-    </div>`;
+    return `<div class="row feed-sort" role="group" aria-label="Sort posts">${buttons}${range}</div>`;
 }
 
 function setFeedSort(sort, range = state.feedRange) {
+    if (sort === state.feedSort && range === state.feedRange) return;
     state.feedSort = sort;
     state.feedRange = range;
     const path = pathFor(state);
     if (location.pathname + location.search !== path) history.pushState({}, '', path);
-    shownPage = null;
+    resetFeed();
     render();
 }
 
@@ -380,14 +381,14 @@ function feedMoreView() {
 }
 
 async function loadMorePosts() {
-    if (feed.loading || !feed.nextCursor) return;
-    const key = feed.key;
+    if (feed.key !== feedKey() || feed.loading || !feed.nextCursor) return;
+    const current = feed;
     feed.loading = true;
     feed.error = null;
     if ($('feedMore')) $('feedMore').innerHTML = feedMoreView();
     try {
         const page = await api.listPosts(state.communityId, { ...feedOrder(), cursor: feed.nextCursor });
-        if (feed.key !== key) return; // navigated away while loading
+        if (feed !== current) return;
         const seen = new Set(feed.posts.map((p) => p.id));
         const added = page.posts.filter((p) => !seen.has(p.id));
         feed.posts.push(...added);
@@ -395,10 +396,10 @@ async function loadMorePosts() {
         // Append instead of re-rendering, so the scroll position stays put.
         $('feedPosts')?.insertAdjacentHTML('beforeend', added.filter(matchesSearch).map((p) => postCard(p)).join(''));
     } catch (err) {
-        if (feed.key !== key) return;
+        if (feed !== current) return;
         feed.error = err.message;
     } finally {
-        if (feed.key === key) {
+        if (feed === current) {
             feed.loading = false;
             if ($('feedMore')) $('feedMore').innerHTML = feedMoreView();
             watchFeedEnd();
@@ -556,20 +557,6 @@ async function postView(user) {
     <div class="card"><h3>Comments</h3>${comments}</div>`;
 }
 
-function creatorStudioView(data) {
-    const post = data.posts[0];
-    if (!post) return '<p class="meta">Publish a post to start seeing analytics.</p>';
-    return `<div class="studio-post-title">${esc(post.title)}</div>
-      <div class="meta studio-period">Most recent post · last 30 days</div>
-      <div class="studio-metrics">
-        <div><strong>${post.views}</strong><span>Views</span></div>
-        <div><strong class="up-text">${post.upvotes}</strong><span>Upvotes</span></div>
-        <div><strong class="down-text">${post.downvotes}</strong><span>Downvotes</span></div>
-        <div><strong>${post.shares}</strong><span>Shares</span></div>
-        <div><strong>${post.score}</strong><span>Score</span></div>
-      </div>`;
-}
-
 async function shareCurrentPost() {
     try {
         const url = `${location.origin}/posts/${encodeURIComponent(state.postId)}`;
@@ -601,6 +588,43 @@ function analyticsChart(post) {
       </svg>
       <div class="chart-legend"><span class="up-dot"></span> Upvotes <span class="down-dot"></span> Downvotes</div>
     </div>`;
+}
+
+function viewsOverTime(posts, range) {
+    const dailyViews = new Map();
+    for (const post of posts) {
+        for (const {date, views} of post.series) {
+            dailyViews.set(date, (dailyViews.get(date) || 0) + views);
+        }
+    }
+    const days = [...dailyViews].sort(([a], [b]) => a.localeCompare(b));
+    const peak = Math.max(0, ...dailyViews.values());
+    let chart;
+    if (range === 'all') {
+        chart = '<p class="empty">Choose a 7, 30, or 90 day range to see daily views.</p>';
+    } else if (!peak) {
+        chart = '<p class="empty">No views recorded in this date range.</p>';
+    } else {
+        const width = 800;
+        const height = 250;
+        const points = days.map(([, count], index) =>
+            `${width * index / Math.max(1, days.length - 1)},${height * (1 - count / peak)}`
+        ).join(' ');
+        const formatDay = new Intl.DateTimeFormat(undefined, {month: 'short', day: 'numeric', timeZone: 'UTC'});
+        const first = formatDay.format(new Date(days[0][0]));
+        const last = formatDay.format(new Date(days.at(-1)[0]));
+        chart = `<div class="views-plot" role="img" aria-label="Daily post views from ${esc(first)} to ${esc(last)}. Peak: ${peak.toLocaleString()} views.">
+          <span class="views-scale" aria-hidden="true"><span>${peak.toLocaleString()}</span><span>0</span></span>
+          <svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" aria-hidden="true">
+            <polyline class="views-line" points="${points}"></polyline>
+          </svg>
+          <div class="views-dates" aria-hidden="true"><span>${esc(first)}</span><span>${esc(last)}</span></div>
+        </div>`;
+    }
+    return `<section class="card views-chart">
+      <h2>Views over time</h2>
+      <div class="views-chart-body">${chart}</div>
+    </section>`;
 }
 
 async function analyticsView() {
@@ -637,6 +661,7 @@ async function analyticsView() {
           ${['7d','30d','90d','all'].map((range) => `<option value="${range}"${range === state.analyticsRange ? ' selected' : ''}>${range === 'all' ? 'All time' : `Last ${range.slice(0,-1)} days`}</option>`).join('')}
         </select>
       </div>
+      ${selected ? '' : viewsOverTime(data.posts, data.range ?? state.analyticsRange)}
       <div class="metric-grid">${cards}</div>
       ${youtubePanel}
       ${selected ? `<div class="analytics-detail-actions row">
@@ -1709,5 +1734,12 @@ function setGameControl(key, down) {
 syncStateFromLocation();
 addEventListener('keydown', (event) => forwardGameKey(event, true));
 addEventListener('keyup', (event) => forwardGameKey(event, false));
-addEventListener('popstate', () => { syncStateFromLocation(); shownPage = null; render(); });
+addEventListener('popstate', () => {
+    closeShellMenus();
+    const previousFeed = feedKey();
+    syncStateFromLocation();
+    if (previousFeed !== feedKey()) resetFeed();
+    shownPage = null;
+    render();
+});
 finishGoogleLogin().finally(render);
