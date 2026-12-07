@@ -48,6 +48,8 @@ import {
   getActiveSessionByTokenHash,
   getPasswordHash,
   getProfile,
+  getPublicProfile,
+  deleteUser,
   setAvatar,
   updateProfile,
 } from "../src/db/index.js";
@@ -401,6 +403,31 @@ test("profile settings", async () => {
   assert.equal((await getProfile(user.id))?.avatarMedia, null);
 
   await prisma.mediaObject.deleteMany({ where: { ownerId: { in: [user.id, other.id] } } });
+});
+
+test("public profiles", async () => {
+  const suffix = `${Date.now()}`;
+  const user = await createUser({
+    username: `steve_${suffix}`,
+    email: `steve_${suffix}@example.com`,
+    passwordHash: "test-hash",
+    displayName: "Steve",
+    bio: "Hi there",
+  });
+  createdUserIds.push(user.id);
+
+  assert.deepEqual(await getPublicProfile(user.username), {
+    id: user.id,
+    username: user.username,
+    displayName: "Steve",
+    bio: "Hi there",
+    createdAt: user.createdAt,
+    avatarMedia: null,
+  });
+  assert.equal(await getPublicProfile(`nobody_${suffix}`), null);
+
+  assert.equal(await deleteUser(user.id), true);
+  assert.equal(await getPublicProfile(user.username), null);
 });
 
 test("Google sign-in never takes over an existing account by email", async () => {

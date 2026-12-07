@@ -99,6 +99,10 @@ These all act on the current user, and the ones that change the profile return i
 - `PUT /api/users/me/avatar` accepts `mediaId`: a JPEG, PNG, GIF, or WebP uploaded with `POST /api/media` and completed, and not on a post. Anything else returns `409`. The previous avatar's file is deleted.
 - `DELETE /api/users/me/avatar` removes the avatar and deletes its file.
 
+## Public profiles
+
+- `GET /api/users/:username` returns anyone's public profile, with no login needed: `id`, `username`, `displayName`, `bio`, `createdAt`, and `avatar`. It never includes `email`. Usernames are matched in any letter case, and random or deleted users return `404`.
+
 Creating, editing, or deleting posts and creating comments requires a bearer token. The authenticated user's ID is always used as the author; client-supplied author IDs are ignored. Post responses include both the stable `authorId` ownership key and `author.username` for display.
 
 Post likes are authenticated and idempotent:
