@@ -101,7 +101,8 @@ These all act on the current user, and the ones that change the profile return i
 
 ## Public profiles
 
-- `GET /api/users/:username` returns anyone's public profile, with no login needed: `id`, `username`, `displayName`, `bio`, `createdAt`, and `avatar`. It never includes `email`. Usernames are matched in any letter case, and random or deleted users return `404`.
+- `GET /api/users/:username` returns anyone's public profile, with no login needed: `id`, `username`, `displayName`, `bio`, `createdAt`, `avatar`, and the follower and following counts as `_count.followers` and `_count.following`. It never includes `email`. Usernames are matched in any letter case, and random or deleted users return `404`. Deleted accounts aren't counted.
+- `GET /api/users/:username/followers` lists the people who follow a user, and `GET /api/users/:username/following` lists the people they follow, with no login needed. Both return `{ "users": [...], "nextCursor": string | null }`: up to 50 users sorted by username, each with `id`, `username`, `displayName`, and `avatar`. For the next page, pass `?cursor=` set to the previous page's `nextCursor`. Deleted accounts are left out, and random or deleted users return `404`.
 
 Creating, editing, or deleting posts and creating comments requires a bearer token. The authenticated user's ID is always used as the author; client-supplied author IDs are ignored. Post responses include both the stable `authorId` ownership key and `author.username` for display.
 
@@ -131,9 +132,9 @@ Only the author can edit a post or comment. The author or a moderator of its com
 
 ## Feeds
 
-Both feeds return `{ "posts": [...], "nextCursor": string | null }`. Pass `?limit=` (1-100, default 20) and, for the next page, `?cursor=` set to the previous page's `nextCursor`. `nextCursor` is `null` when there are no more posts.
+All three feeds return `{ "posts": [...], "nextCursor": string | null }`. Pass `?limit=` (1-100, default 20) and, for the next page, `?cursor=` set to the previous page's `nextCursor`. `nextCursor` is `null` when there are no more posts.
 
-Both feeds also take `?sort=`:
+All three feeds also take `?sort=`:
 
 - `hot` ranks posts by score and age together, using this formula: `hotRank = sign(score) × log10(max(|score|, 1)) + createdAt in seconds / 45000`. A post 12.5 hours newer ranks as high as one with 10 times its score. Post responses include `hotRank`, and the database updates it on every vote.
 - `new` lists the newest posts first.
@@ -143,6 +144,7 @@ Any other `sort` or `t` returns `400`. Send the same `sort` and `t` with each `c
 
 - `GET /api/posts/feed` (authenticated) lists posts by the current user, by people they follow, and in communities they've joined.
 - `GET /api/communities/:communityId/posts` lists a community's posts. The first page (no `cursor`) also has `pinned`: the community's pinned posts, oldest pin first. Pinned posts stay in `posts` too, in their usual place.
+- `GET /api/users/:username/posts` lists a user's posts in public communities. Random or deleted users return `404`.
 
 ## Communities
 

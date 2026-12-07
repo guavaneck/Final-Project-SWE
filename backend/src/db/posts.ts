@@ -137,6 +137,10 @@ export function listCommunityPosts(communityId: string, options: FeedOptions = {
   return listFeed({ communityId }, options);
 }
 
+export function listUserPosts(authorId: string, options: FeedOptions = {}) {
+  return listFeed({ authorId, community: { visibility: "public" } }, options);
+}
+
 // Oldest pin first, so a newly pinned post doesn't push the others down.
 export function listPinnedPosts(communityId: string) {
   return prisma.post.findMany({

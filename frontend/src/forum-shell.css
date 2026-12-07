@@ -252,6 +252,7 @@ html { scrollbar-gutter: stable; }
 .community-list small { display: block; }
 .community-list strong { font-weight: 600; }
 .community-list .navitem { padding-inline: 8px; }
+.user-list { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
 .popular-communities summary { width: fit-content; padding: 7px 8px; cursor: pointer; color: var(--accent); }
 .popular-communities details:not([open]) .show-less,
 .popular-communities details[open] .show-more { display: none; }

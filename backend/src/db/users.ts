@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { Prisma } from "../generated/prisma/client.js";
 import { prisma } from "./client.js";
 
 const publicUser = {
@@ -74,7 +75,39 @@ export function getPublicProfile(username: string) {
       bio: true,
       createdAt: true,
       avatarMedia: { select: storedMedia },
+      _count: {
+        select: {
+          followers: { where: { follower: { deletedAt: null } } },
+          following: { where: { followed: { deletedAt: null } } },
+        },
+      },
     },
+  });
+}
+
+export function getUserIdByUsername(username: string) {
+  return prisma.user.findFirst({ where: { username, deletedAt: null }, select: { id: true } });
+}
+
+export interface UserPage {
+  limit: number;
+  after?: string;
+}
+
+export function listFollowers(userId: string, page: UserPage) {
+  return listUsers({ following: { some: { followedId: userId } } }, page);
+}
+
+export function listFollowing(userId: string, page: UserPage) {
+  return listUsers({ followers: { some: { followerId: userId } } }, page);
+}
+
+function listUsers(filter: Prisma.UserWhereInput, { limit, after }: UserPage) {
+  return prisma.user.findMany({
+    where: { ...filter, deletedAt: null, ...(after && { username: { gt: after } }) },
+    orderBy: { username: "asc" },
+    take: limit,
+    select: { id: true, username: true, displayName: true, avatarMedia: { select: storedMedia } },
   });
 }
 
