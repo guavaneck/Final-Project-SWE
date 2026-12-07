@@ -13,7 +13,17 @@
       <a class="logo" href="/">Forum</a>
       <button id="newPostBtn" class="primary" onclick="go('newPost')" hidden>+ Post</button>
     </div>
-    <input class="forum-search" id="q" type="search" placeholder="Search" aria-label="Search posts" oninput="render()" hidden>
+    <form class="forum-search" id="forumSearch" role="search" action="/search" hidden>
+      <div class="search-field">
+        <span class="search-icon" aria-hidden="true"></span>
+        <input id="q" name="q" type="search" placeholder="Search Forum" aria-label="Search Forum" autocomplete="off" maxlength="120" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="searchOptions">
+        <button class="search-submit" type="submit" aria-label="Submit search" hidden><span aria-hidden="true">→</span></button>
+      </div>
+      <div class="search-panel" id="searchPanel" hidden>
+        <div class="search-options" id="searchOptions" role="listbox" aria-label="Search suggestions"></div>
+        <div class="search-status" id="searchStatus" role="status" hidden></div>
+      </div>
+    </form>
     <div class="forum-actions">
       <button class="nav-toggle" aria-expanded="false" aria-controls="forumNav">Browse</button>
       <details id="accountMenu" class="account-menu" hidden>
@@ -74,6 +84,7 @@
 
   <script src="/frontend/src/api.js"></script>
   <script src="/frontend/src/forum-shell.js"></script>
+  <script src="/frontend/src/search.js"></script>
   <script src="/frontend/src/app.js"></script>
 </body>
 </html>

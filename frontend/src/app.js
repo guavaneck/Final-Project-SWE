@@ -54,13 +54,14 @@ function go(view, extra = {}) {
     if (state.view === 'gameDev' && view !== 'gameDev') stopGame();
     clearUploads();
     resetFeed();
-    const next = { view, communityId: null, postId: null, username: null, replyTo: null, analyticsPostId: null, ...extra };
+    const next = { view, communityId: null, postId: null, username: null, replyTo: null, analyticsPostId: null, searchQuery: '', searchSubmitted: false, ...extra };
     const path = pathFor(next);
     if (location.pathname + location.search !== path) {
         history.pushState({}, '', path);
         window.scrollTo(0, 0);
     }
     Object.assign(state, next);
+    $('q').value = state.searchQuery;
     render();
 }
 
@@ -73,6 +74,7 @@ function feedQuery() {
 }
 
 function pathFor(next) {
+    if (next.view === 'search') return `/search?${new URLSearchParams({ q: next.searchQuery })}`;
     if (next.view === 'gameDev') return '/game-dev';
     if (next.view === 'post' && next.postId) return `/posts/${encodeURIComponent(next.postId)}`;
     if (next.view === 'analytics' && next.analyticsPostId) return `/analytics/posts/${encodeURIComponent(next.analyticsPostId)}`;
@@ -87,6 +89,7 @@ function pathFor(next) {
 }
 
 function stateFromPath(pathname) {
+    if (pathname === '/search') return { view: 'search', communityId: null, postId: null };
     if (pathname === '/') return { view: 'home', communityId: null, postId: null };
     if (pathname === '/game-dev') return { view: 'gameDev', communityId: null, postId: null };
     if (pathname === '/analytics') return { view: 'analytics', communityId: null, postId: null, analyticsPostId: null };
@@ -112,7 +115,9 @@ function syncStateFromLocation() {
         Object.assign(state, { view: 'home', communityId: null, postId: null, replyTo: null });
         return;
     }
-    Object.assign(state, route, { replyTo: null });
+    const searchQuery = route.view === 'search' ? (new URLSearchParams(location.search).get('q') ?? '').slice(0, 120).trim() : '';
+    Object.assign(state, route, { replyTo: null, searchQuery, searchSubmitted: false });
+    $('q').value = searchQuery;
     if (route.view === 'home') {
         const params = new URLSearchParams(location.search);
         const pick = (options, value, fallback) => options.some(([v]) => v === value) ? value : fallback;
@@ -188,7 +193,7 @@ async function render() {
         return;
     }
 
-    const page = state.view === 'home' ? feedKey() : [state.view, state.communityId, state.postId, state.username].join('|');
+    const page = state.view === 'home' ? feedKey() : [state.view, state.communityId, state.postId, state.username, state.searchQuery].join('|');
     if (page !== shownPage) {
         const heading = state.view === 'home' ? feedHeadingView() : '';
         replaceMain(heading + '<div class="empty" role="status">Loading…</div>');
@@ -224,6 +229,7 @@ async function pageView(user) {
     switch (state.view) {
         case 'popular':
         case 'home':         return feedView();
+        case 'search':       return searchResultsView();
         case 'post':         return postView(user);
         case 'newPost':      return newPostView();
         case 'newCommunity': return newCommunityView();
@@ -321,7 +327,6 @@ const feedKey = () => state.view === 'home'
     ? [state.view, state.communityId, state.feedSort, state.feedSort === 'top' ? state.feedRange : ''].join('|')
     : state.view;
 const feedOrder = () => ({ sort: state.feedSort, t: state.feedRange });
-const matchesSearch = (p) => (p.title + p.body).toLowerCase().includes($('q').value.toLowerCase());
 
 function resetFeed() {
     feedObserver?.disconnect();
@@ -341,8 +346,7 @@ async function feedView() {
     const empty = !popular && state.feedSort === 'top' && state.feedRange !== 'all'
         ? 'No posts in this time range.'
         : 'No posts yet.';
-    const list = feed.posts.filter(matchesSearch).map((p) => postCard(p)).join('')
-        || (feed.posts.length ? '' : `<div class="empty">${empty}</div>`);
+    const list = feed.posts.map((p) => postCard(p)).join('') || `<div class="empty">${empty}</div>`;
     return (popular ? '' : feedHeadingView()) + `<div id="feedPosts">${list}</div><div id="feedMore">${feedMoreView()}</div>`;
 }
 
@@ -408,7 +412,7 @@ async function loadMorePosts() {
         feed.posts.push(...added);
         feed.nextCursor = page.nextCursor;
         // Append instead of re-rendering, so the scroll position stays put.
-        $('feedPosts')?.insertAdjacentHTML('beforeend', added.filter(matchesSearch).map((p) => postCard(p)).join(''));
+        $('feedPosts')?.insertAdjacentHTML('beforeend', added.map((p) => postCard(p)).join(''));
     } catch (err) {
         if (feed !== current) return;
         feed.error = err.message;

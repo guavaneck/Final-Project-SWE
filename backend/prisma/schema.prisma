@@ -74,8 +74,20 @@ model User {
   youtubeOAuthStates YoutubeOAuthState[]
   googleIdentity     GoogleIdentity?
   googleLoginCodes   GoogleLoginCode[]
+  searches          SearchQuery[]
 
   @@map("users")
+}
+
+model SearchQuery {
+  query      String   @db.VarChar(120)
+  userId     String   @map("user_id") @db.Uuid
+  searchedAt DateTime @default(now()) @map("searched_at") @db.Timestamptz
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([query, userId])
+  @@index([searchedAt])
+  @@map("search_queries")
 }
 
 model GoogleIdentity {

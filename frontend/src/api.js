@@ -3,7 +3,7 @@ const TOKEN_KEY = 'token';
 const getToken = () => localStorage.getItem(TOKEN_KEY);
 const setToken = (token) => token ? localStorage.setItem(TOKEN_KEY, token) : localStorage.removeItem(TOKEN_KEY);
 
-async function request(method, path, body) {
+async function request(method, path, body, signal) {
   const headers = {};
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   const token = getToken();
@@ -12,7 +12,8 @@ async function request(method, path, body) {
   const res = await fetch('/api' + path, {
     method,
     headers,
-    body: body === undefined ? undefined : JSON.stringify(body)
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal
   });
 
   if (res.status === 204) return null;
@@ -149,6 +150,11 @@ const api = {
   createCommunity: ({slug, name, description}) => request('POST', '/communities', {slug, name, description}),
   joinCommunity: (id) => request('PUT', `/communities/${id}/membership`),
   leaveCommunity: (id) => request('DELETE', `/communities/${id}/membership`),
+
+  searchSuggestions: (q, signal) => request('GET', `/search/suggestions?${new URLSearchParams({q})}`, undefined, signal),
+  searchForum: (q, submitted) => submitted
+    ? request('POST', '/search', {q})
+    : request('GET', `/search?${new URLSearchParams({q})}`),
 
   // Posts
   // One page of a feed, sorted by sort ('hot', 'new', or 'top'; t is the time range for 'top').

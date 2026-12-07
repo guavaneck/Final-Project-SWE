@@ -11,7 +11,9 @@ import usersRouter from "./routes/users.js";
 import analyticsRouter from "./routes/analytics.js";
 import gameAssetsRouter from "./routes/gameAssets.js";
 import youtubeRouter from "./routes/youtube.js";
+import searchRouter from "./routes/search.js";
 import { cleanUpAbandonedMedia } from "./services/mediaService.js";
+import { deleteExpiredSearches } from "./db/search.js";
 
 const app = express();
 const port = Number(process.env.PORT ?? 3000);
@@ -37,7 +39,7 @@ app.get("/analytics/posts/:postId", (_req, res) => {
 app.get("/posts/:postId", (_req, res) => {
   res.sendFile(path.join(frontendDir, "index.html"));
 });
-app.get(["/popular", "/profile", "/communities/:communityId", "/u/:username"], (_req, res) => {
+app.get(["/popular", "/profile", "/search", "/communities/:communityId", "/u/:username"], (_req, res) => {
   res.sendFile(path.join(frontendDir, "index.html"));
 });
 
@@ -49,6 +51,7 @@ app.use("/api/users", usersRouter);
 app.use("/api/analytics", analyticsRouter);
 app.use("/api/game-assets", gameAssetsRouter);
 app.use("/api/youtube", youtubeRouter);
+app.use("/api/search", searchRouter);
 
 app.use("/api", (_req, res) => {
   res.status(404).json({ error: "Not found" });
@@ -73,6 +76,10 @@ app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
 app.listen(port, () => {
   console.log(`Server listening on http://localhost:${port}`);
 });
+
+const cleanUpSearches = () => deleteExpiredSearches().catch((err) => console.error("Search cleanup failed", err));
+cleanUpSearches();
+setInterval(cleanUpSearches, 24 * 60 * 60_000).unref();
 
 // Regularly deletes abandoned uploads. MEDIA_CLEANUP_INTERVAL_MINUTES=0 turns this off,
 // e.g. when several servers share a database and `npm run media:cleanup` runs from cron instead.
