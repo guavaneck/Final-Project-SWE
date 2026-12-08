@@ -19,6 +19,7 @@ const app = express();
 const port = Number(process.env.PORT ?? 3000);
 const frontendDir = path.resolve(import.meta.dirname, "../../frontend/src");
 
+app.use("/api/posts", postsRouter);
 app.use(express.json());
 app.use("/frontend/src", express.static(frontendDir));
 app.get("/", (_req, res) => {
@@ -44,7 +45,6 @@ app.get(["/popular", "/profile", "/search", "/communities/:communityId", "/u/:us
 });
 
 app.use("/api/auth", authRouter);
-app.use("/api/posts", postsRouter);
 app.use("/api/communities", communitiesRouter);
 app.use("/api/media", mediaRouter);
 app.use("/api/users", usersRouter);

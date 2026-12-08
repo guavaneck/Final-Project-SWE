@@ -88,6 +88,7 @@ function putFile(upload, file, onProgress, signal) {
 const toPost = (p, comments = null) => ({
   id: p.publicId,
   communityId: p.communityId,
+  communitySlug: p.community?.slug,
   author: p.author.username,
   authorId: p.authorId,
   authorBadges: toBadges(p.author),
@@ -189,6 +190,11 @@ const api = {
     const posts = await request('GET', '/posts/popular');
     return {posts: posts.map((p) => toPost(p)), nextCursor: null};
   },
+  listPico8Posts: async (cursor) => {
+    const query = cursor ? '?' + new URLSearchParams({cursor}) : '';
+    const data = await request('GET', '/posts/pico8' + query);
+    return {posts: data.posts.map((p) => toPost(p)), nextCursor: data.nextCursor ?? null};
+  },
   listUserPosts: async (username, cursor) => {
     const params = new URLSearchParams({sort: 'new'});
     if (cursor) params.set('cursor', cursor);
@@ -202,8 +208,9 @@ const api = {
     ]);
     return toPost(post, comments.map(toComment));
   },
-  createPost: async ({communityId, title, body, postType = 'text', externalUrl, mediaIds}) =>
-    toPost(await request('POST', '/posts', {communityId, postType, title, body, externalUrl, mediaIds})),
+  createPost: async ({communityId, title, body, postType = 'text', externalUrl, mediaIds, gameFiles}) =>
+    toPost(await request('POST', gameFiles ? '/posts/pico8' : '/posts',
+      {communityId, postType, title, body, externalUrl, mediaIds, gameFiles})),
   deletePost: async (id) => { await request('DELETE', `/posts/${id}`); },
   deleteComment: async (postId, commentId) => { await request('DELETE', `/posts/${postId}/comments/${commentId}`); },
 

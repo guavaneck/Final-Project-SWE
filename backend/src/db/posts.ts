@@ -7,6 +7,7 @@ import { generatePublicId } from "./publicId.js";
 
 const withPostDetails = {
   author: { select: { username: true, role: true } },
+  community: { select: { slug: true } },
   media: {
     orderBy: { position: "asc" },
     select: {
@@ -62,6 +63,7 @@ export interface CreatePostInput {
   externalUrl?: string;
   // Ready media owned by the author, in display order.
   mediaIds?: string[];
+  gameFiles?: { name: string; content: Uint8Array<ArrayBuffer> }[];
 }
 
 const feedOrder: Record<FeedSort, Prisma.PostOrderByWithRelationInput[]> = {
@@ -99,7 +101,7 @@ function listFeed(filter: Prisma.PostWhereInput, { limit = 20, cursor, sort = "n
 // The post and its media links are written together, so a post never ends up half-attached.
 // Throws MediaUnavailableError if a media ID can't be attached.
 export async function createPost(input: CreatePostInput) {
-  const { mediaIds = [], ...post } = input;
+  const { mediaIds = [], gameFiles = [], ...post } = input;
   // A public ID collision is astronomically unlikely, but retry on one rather than fail the request.
   for (let attempt = 1; ; attempt++) {
     try {
@@ -109,6 +111,7 @@ export async function createPost(input: CreatePostInput) {
           publicId: generatePublicId(),
           ...post,
           media: { create: mediaIds.map((mediaId, position) => ({ mediaId, position })) },
+          gameFiles: { create: gameFiles },
         },
         include: withPostDetails,
       });
@@ -154,6 +157,17 @@ export function listPopularPosts() {
   return listFeed({ community: { visibility: "public" } }, { limit: 50, sort: "top" });
 }
 
+export function listPico8Posts(options: FeedOptions) {
+  return listFeed({ postType: "pico8", community: { visibility: "public" } }, options);
+}
+
+export function getPostGameFile(publicId: string, name: string) {
+  return prisma.postGameFile.findFirst({
+    where: { name, post: { publicId, deletedAt: null, postType: "pico8", externalUrl: null } },
+    select: { content: true },
+  });
+}
+
 export function listHomeFeed(userId: string, options: FeedOptions = {}) {
   return listFeed(
     {
@@ -192,6 +206,7 @@ export async function deletePost(id: string, authorId: string | null): Promise<b
     });
     if (result.count !== 1) return false;
     await transaction.postMedia.deleteMany({ where: { postId: id } });
+    await transaction.postGameFile.deleteMany({ where: { postId: id } });
     return true;
   });
 }

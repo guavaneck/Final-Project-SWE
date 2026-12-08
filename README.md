@@ -124,7 +124,7 @@ Both return `{ "liked": boolean, "likeCount": number }`. Comment responses inclu
 
 Only the author can edit a post or comment. The author, an admin, or a moderator of its community can delete it (see [Moderation](#moderation)). Anyone else gets `403`.
 
-- `POST /api/posts` accepts `communityId`, `postType` (`text`, `link`, or `media`), `title` (1-300 characters), `body`, and `externalUrl`. Text posts need a `body` and can't have an `externalUrl`; link posts need an `http` or `https` `externalUrl`.
+- `POST /api/posts` accepts `communityId`, `postType` (`text`, `link`, `media`, or `pico8`), `title` (1-300 characters), `body`, and `externalUrl`. Text posts need a `body` and can't have an `externalUrl`; link posts need an `http` or `https` `externalUrl`. For playable posts, see [PICO-8 game posts](#pico-8-game-posts).
 - `PATCH /api/posts/:postId` accepts any of `title`, `body`, and `externalUrl`. Omitted fields stay the same; `null` or `""` clears `body` or `externalUrl`. The result must still follow the rules for the post's type.
 - `DELETE /api/posts/:postId` deletes a post.
 - `PATCH /api/posts/:postId/comments/:commentId` accepts `body` and edits a comment. A comment whose `updatedAt` is later than its `createdAt` has been edited.
@@ -189,6 +189,18 @@ Run the post validation unit tests (no database required):
 ```sh
 npm --prefix backend run test:posts
 ```
+
+## PICO-8 game posts
+
+Open **PICO-8 games → Post a game**, or choose **PICO-8 game** in the post composer. Select a community and either upload a web export or paste a Lexaloffle BBS post or widget URL containing `pid`.
+
+For uploads, run `EXPORT MYGAME.HTML` in PICO-8 and select the generated HTML and JavaScript files together. If you exported with `-W`, include the generated WASM file. Multi-cartridge games can bundle their extra cartridges in the export. The uploader accepts up to 8 files and 8 MB total, with all files at the same folder level. Raw `.p8` and `.p8.png` cartridges need to be exported first. [PICO-8 export manual](https://www.lexaloffle.com/dl/docs/pico-8_manual.html#Web_Applications_)
+
+Games run when a reader selects **Play game**. Uploaded players run in a sandboxed frame, so exports that depend on remote assets or browser storage have limited functionality. Public community game posts also appear at `/game-dev`.
+
+- `POST /api/posts` accepts `postType: "pico8"` with a BBS link in `externalUrl`.
+- `POST /api/posts/pico8` accepts an uploaded export with `postType: "pico8"` and `gameFiles`, an array of objects with a filename in `name` and base64 file contents in `data`.
+- `GET /api/posts/pico8` lists game posts from public communities and uses the same pagination as other feeds. It defaults to newest first.
 
 ## Media uploads
 

@@ -447,22 +447,40 @@ input[type="file"] { color: var(--muted); font: inherit; }
 .pico8-hero { padding: 24px 2px 8px; display: flex; align-items: end; justify-content: space-between; gap: 24px; }
 .pico8-hero h1 { margin: 6px 0 8px; font-size: clamp(26px, 4vw, 42px); letter-spacing: -.035em; }
 .pico8-hero p { max-width: 650px; margin: 0; color: var(--muted); line-height: 1.55; }
-.pico8-kicker { color: #29adff; font: 700 11px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .12em; }
 .pico8-cta { flex: none; display: inline-flex; padding: 11px 15px; border: 1px solid #ff77a8; border-radius: 7px; color: #ff77a8; font-weight: 700; text-decoration: none; }
 .pico8-cta:hover { color: #fff; background: #ff77a8; }
-.pico8-post { padding: 0; overflow: hidden; }
-.pico8-post-meta { display: flex; align-items: center; gap: 10px; padding: 14px 16px; }
-.pico8-player-shell { display: flex; justify-content: center; overflow: hidden; background: #08090c; border-block: 1px solid var(--border); }
-.pico8-embed-wrap { width: min(100%, 621px); aspect-ratio: 621 / 513; overflow: hidden; background: #000; }
+.pico8-post > .post-content { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.pico8-player { container-type: inline-size; margin-block: 10px; }
+.pico8-player-controls { align-items: center; margin-bottom: 8px; }
+.pico8-embed-wrap { width: min(100%, 621px); margin-inline: auto; overflow: hidden; background: #000; }
+/* The export sizes its square canvas from the shorter side. Leave width for the player controls. */
+.pico8-embed-export { height: clamp(128px, calc(100cqw - 88px), 513px); }
 .pico8-embed { display: block; width: 100%; height: 100%; overflow: hidden; border: 0; }
-.pico8-post-footer { padding: 11px 16px; display: flex; justify-content: space-between; gap: 12px; color: var(--muted); font-size: 0.64rem; }
-.pico8-publish-note { display: grid; grid-template-columns: minmax(220px, .7fr) 1fr; align-items: center; gap: 22px; }
-.pico8-publish-note h2 { margin: 5px 0 0; }
-.pico8-publish-note p { margin: 0; color: var(--muted); line-height: 1.55; }
+.pico8-embed-bbs { position: relative; aspect-ratio: 621 / 513; background: #111; }
+.pico8-embed-bbs > .pico8-embed {
+  /* The 740 × 640 widget is left-aligned inside the wider viewport required for its toolbar. */
+  --pico8-bbs-fill: 0.95;
+  position: absolute;
+  top: calc((1 - var(--pico8-bbs-fill)) * 50%);
+  left: 50%;
+  width: 801px;
+  /* The widget caps canvas width at 95vh and snaps to 128px steps. Give it room for all 640px. */
+  height: 680px;
+  transform-origin: top left;
+  /* Fit the full preview vertically and align the middle of the widget with the middle of the frame. */
+  transform: scale(calc(tan(atan2(min(100cqw, 621px), 621px)) * 513 / 640 * var(--pico8-bbs-fill))) translateX(-370px);
+}
+@media (pointer: coarse) {
+  .pico8-embed-bbs > .pico8-embed {
+    /* Keep the bottom of the widget inside the frame for touch controls. */
+    --pico8-bbs-fill: 1;
+    height: 640px;
+  }
+}
 @media (max-width: 650px) {
   .pico8-hero { align-items: start; flex-direction: column; }
-  .pico8-post-footer { align-items: start; flex-direction: column; }
-  .pico8-publish-note { grid-template-columns: 1fr; }
+  .pico8-post { flex-direction: column; }
+  .pico8-post > .votes { flex-direction: row; gap: 4px; }
 }
 @media (max-width: 1360px) and (min-width: 721px) {
   .game-screen-placeholder,.game-screen { width: 256px; height: 256px; }
