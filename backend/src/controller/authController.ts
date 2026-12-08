@@ -11,8 +11,8 @@ function validLoginPassword(value: unknown): value is string {
   return typeof value === "string" && value.length >= 1 && value.length <= 128;
 }
 
-function publicUser(user: { id: string; username: string; email: string; displayName: string; isDeveloper: boolean }) {
-  return { id: user.id, username: user.username, email: user.email, displayName: user.displayName, isDeveloper: user.isDeveloper };
+function publicUser(user: { id: string; username: string; email: string; displayName: string; isDeveloper: boolean; role: string }) {
+  return { id: user.id, username: user.username, email: user.email, displayName: user.displayName, isDeveloper: user.isDeveloper, role: user.role };
 }
 
 async function startSession(userId: string, deviceName?: string) {

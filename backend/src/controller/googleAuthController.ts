@@ -3,8 +3,8 @@ import * as google from "../services/googleLoginService.js";
 import { createSessionToken, hashSessionToken, SESSION_LIFETIME_MS } from "../auth/session.js";
 import * as db from "../db/index.js";
 
-function publicUser(user: { id: string; username: string; email: string; displayName: string; isDeveloper: boolean }) {
-  return { id: user.id, username: user.username, email: user.email, displayName: user.displayName, isDeveloper: user.isDeveloper };
+function publicUser(user: { id: string; username: string; email: string; displayName: string; isDeveloper: boolean; role: string }) {
+  return { id: user.id, username: user.username, email: user.email, displayName: user.displayName, isDeveloper: user.isDeveloper, role: user.role };
 }
 
 export async function start(req: Request, res: Response) {

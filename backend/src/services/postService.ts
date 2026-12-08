@@ -111,13 +111,26 @@ export async function withViewerVotes<T extends { id: string }>(posts: T[], view
   return posts.map((post) => ({ ...post, viewerVote: votes.get(post.id) ?? 0 }));
 }
 
+// Adds author.isModerator: whether each author moderates the community the post or comment is in,
+// so clients can badge moderators there and nowhere else. (author.role marks admins everywhere.)
+export async function withAuthorBadges<T extends { authorId: string; author: object }>(
+  items: T[],
+  communityOf: (item: T) => string,
+) {
+  const moderators = await db.findModeratorPairs(items.map((item) => ({ communityId: communityOf(item), userId: item.authorId })));
+  return items.map((item) => ({
+    ...item,
+    author: { ...item.author, isModerator: moderators.has(`${communityOf(item)}:${item.authorId}`) },
+  }));
+}
+
 type Comment = Awaited<ReturnType<typeof db.listComments>>[number];
-export type CommentThread = Comment & { viewerVote: number; replies: CommentThread[] };
+export type CommentThread = Comment & { viewerVote: number; author: Comment["author"] & { isModerator: boolean }; replies: CommentThread[] };
 
 // Returns a post's comments as a tree: top-level comments, each with its replies nested under `replies`.
 // Siblings stay oldest first, the order listComments returns them in.
-export async function listCommentThreads(postId: string, viewerId?: string): Promise<CommentThread[]> {
-  const comments = await db.listComments(postId);
+export async function listCommentThreads(postId: string, communityId: string, viewerId?: string): Promise<CommentThread[]> {
+  const comments = await withAuthorBadges(await db.listComments(postId), () => communityId);
   const votes = viewerId
     ? await db.getCommentVotes(viewerId, comments.map((c) => c.id))
     : new Map<string, number>();

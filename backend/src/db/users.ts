@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Prisma } from "../generated/prisma/client.js";
+import type { Prisma, UserRole } from "../generated/prisma/client.js";
 import { prisma } from "./client.js";
 
 const publicUser = {
@@ -10,6 +10,7 @@ const publicUser = {
   bio: true,
   accountStatus: true,
   isDeveloper: true,
+  role: true,
   avatarMediaId: true,
   createdAt: true,
   updatedAt: true,
@@ -58,6 +59,7 @@ export function getProfile(id: string) {
       email: true,
       displayName: true,
       isDeveloper: true,
+      role: true,
       bio: true,
       createdAt: true,
       avatarMedia: { select: storedMedia },
@@ -72,6 +74,7 @@ export function getPublicProfile(username: string) {
       id: true,
       username: true,
       displayName: true,
+      role: true,
       bio: true,
       createdAt: true,
       avatarMedia: { select: storedMedia },
@@ -107,7 +110,7 @@ function listUsers(filter: Prisma.UserWhereInput, { limit, after }: UserPage) {
     where: { ...filter, deletedAt: null, ...(after && { username: { gt: after } }) },
     orderBy: { username: "asc" },
     take: limit,
-    select: { id: true, username: true, displayName: true, avatarMedia: { select: storedMedia } },
+    select: { id: true, username: true, displayName: true, role: true, avatarMedia: { select: storedMedia } },
   });
 }
 
@@ -176,7 +179,7 @@ export function getUserCredentials(login: string) {
         { username: { equals: login, mode: "insensitive" } },
       ],
     },
-    select: { id: true, username: true, email: true, displayName: true, isDeveloper: true, passwordHash: true },
+    select: { id: true, username: true, email: true, displayName: true, isDeveloper: true, role: true, passwordHash: true },
   });
 }
 
@@ -184,6 +187,16 @@ export async function deleteUser(id: string): Promise<boolean> {
   const result = await prisma.user.updateMany({
     where: { id, deletedAt: null },
     data: { accountStatus: "deleted", deletedAt: new Date(), updatedAt: new Date() },
+  });
+  return result.count === 1;
+}
+
+// Makes a user an admin, or back to a regular user. Returns false if there's no such user.
+// There's no API for this on purpose: run `npm run user:set-role` (scripts/set-role.ts).
+export async function setUserRole(username: string, role: UserRole): Promise<boolean> {
+  const result = await prisma.user.updateMany({
+    where: { username, deletedAt: null },
+    data: { role, updatedAt: new Date() },
   });
   return result.count === 1;
 }
@@ -223,6 +236,7 @@ export function getActiveSessionByTokenHash(tokenHash: string) {
           email: true,
           displayName: true,
           isDeveloper: true,
+          role: true,
           accountStatus: true,
           deletedAt: true,
         },

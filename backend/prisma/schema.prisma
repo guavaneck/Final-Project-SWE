@@ -15,6 +15,15 @@ enum AccountStatus {
   @@map("account_status")
 }
 
+// Site-wide classification. Admins can remove posts and comments in every community.
+// Moderators aren't a role here: they're per community (see CommunityModerator).
+enum UserRole {
+  user
+  admin
+
+  @@map("user_role")
+}
+
 enum Visibility {
   public
   private
@@ -47,6 +56,7 @@ model User {
   bio             String?               @db.VarChar(500)
   accountStatus   AccountStatus         @default(active) @map("account_status")
   isDeveloper     Boolean               @default(false) @map("is_developer")
+  role            UserRole              @default(user)
   avatarMediaId   String?               @map("avatar_media_id") @db.Uuid
   createdAt       DateTime              @default(now()) @map("created_at") @db.Timestamptz
   updatedAt       DateTime              @default(now()) @map("updated_at") @db.Timestamptz

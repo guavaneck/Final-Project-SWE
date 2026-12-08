@@ -122,7 +122,7 @@ Both return `{ "liked": boolean, "likeCount": number }`. Comment responses inclu
 
 ## Managing posts and comments
 
-Only the author can edit a post or comment. The author or a moderator of its community can delete it (see [Moderation](#moderation)). Anyone else gets `403`.
+Only the author can edit a post or comment. The author, an admin, or a moderator of its community can delete it (see [Moderation](#moderation)). Anyone else gets `403`.
 
 - `POST /api/posts` accepts `communityId`, `postType` (`text`, `link`, or `media`), `title` (1-300 characters), `body`, and `externalUrl`. Text posts need a `body` and can't have an `externalUrl`; link posts need an `http` or `https` `externalUrl`.
 - `PATCH /api/posts/:postId` accepts any of `title`, `body`, and `externalUrl`. Omitted fields stay the same; `null` or `""` clears `body` or `externalUrl`. The result must still follow the rules for the post's type.
@@ -157,6 +157,19 @@ Joining and leaving are repeatable. Both return `{ "memberCount": number, "viewe
 
 ## Moderation
 
+There are two kinds of moderation:
+
+- **Admins** are a site-wide role. They can remove any post or comment in every community, including ones they don't belong to. They don't moderate communities otherwise: editing, bans, pins, and moderator lists stay with each community's moderators.
+- **Moderators** are per community. They can remove posts and comments only in the communities they moderate, plus everything else below.
+
+Every account's `role` is `user` or `admin`, and login, register, and `GET /api/auth/me` return it. New accounts are `user`. There's no API for changing a role, so nobody can make themselves an admin. From the `backend` directory, run:
+
+```sh
+npm run user:set-role -- <username> admin   # or: user, to take it away
+```
+
+The change applies on the user's next request; they don't need to log in again.
+
 Each community has one or more moderators. Its creator is the first. There is one moderator level: any moderator can do everything below, including adding and removing other moderators, but a community can't lose its last moderator. Moderator-only endpoints return `403` to everyone else.
 
 - `GET /api/communities/:communityId` returns the community, its `moderators`, and `viewer: { isModerator, isBanned }` for the logged-in user (both `false` when logged out).
@@ -168,7 +181,8 @@ Each community has one or more moderators. Its creator is the first. There is on
 - `PUT /api/communities/:communityId/bans/:userId` (moderators) bans a user, with an optional `reason` (up to 500 characters). Banned users can't post, comment, or edit their posts and comments in the community, and banning removes them from its members. Moderators can't be banned; remove them as a moderator first.
 - `DELETE /api/communities/:communityId/bans/:userId` (moderators) lifts a ban.
 - `PUT /api/posts/:postId/pin` and `DELETE /api/posts/:postId/pin` (moderators of the post's community) pin and unpin a post. A community can have up to 3 pinned posts; pinning a fourth returns `409`. Post responses include `pinnedAt`, and deleting a post unpins it.
-- `DELETE /api/posts/:postId` and `DELETE /api/posts/:postId/comments/:commentId` also work for moderators of the post's community.
+- `DELETE /api/posts/:postId` and `DELETE /api/posts/:postId/comments/:commentId` also work for admins and moderators of the post's community.
+- `GET /api/posts/:postId` includes `viewerCanRemove`: `true` if the logged-in user is an admin or moderates the post's community, so a client can offer to remove other people's posts and comments. It's `false` when logged out.
 
 Run the post validation unit tests (no database required):
 

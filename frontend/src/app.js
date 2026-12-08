@@ -47,8 +47,20 @@ function timeAgo(t) {
 const communityName = (id) =>
     (state.communities.find((c) => c.id === id) || {}).name || String(id).slice(0, 8);
 
-const userLink = (name) =>
-    `<a class="user-link" href="/u/${esc(encodeURIComponent(name))}" onclick="event.preventDefault(); go('user',{username:${js(name)}})">u/${esc(name)}</a>`;
+// Badges after a username. admin: site admins, everywhere their name shows.
+// modOf: the community name, only when they moderate the community the post or comment is in.
+const MOD_SHIELD = '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false"><path fill="currentColor" d="M8 1 2.5 3v4.2c0 3.4 2.3 6.4 5.5 7.8 3.2-1.4 5.5-4.4 5.5-7.8V3L8 1Z"/></svg>';
+function userBadges({ admin = false, modOf = null } = {}) {
+    return (admin ? '<span class="user-badge admin-badge" title="Site admin">Admin</span>' : '')
+        + (modOf ? `<span class="user-badge mod-badge" role="img" aria-label="Moderator of c/${esc(modOf)}" title="Moderator of c/${esc(modOf)}">${MOD_SHIELD}</span>` : '');
+}
+
+const userLink = (name, badges) =>
+    `<a class="user-link" href="/u/${esc(encodeURIComponent(name))}" onclick="event.preventDefault(); go('user',{username:${js(name)}})">u/${esc(name)}</a>${userBadges(badges)}`;
+
+// Badges for the author of a post or comment in communityId.
+const authorBadges = (badges, communityId) =>
+    ({ admin: badges.admin, modOf: badges.mod ? communityName(communityId) : null });
 
 const communityLink = (id) =>
     `<a class="tag" href="/communities/${esc(encodeURIComponent(id))}" onclick="event.preventDefault(); go('home',{communityId:${js(id)}})">c/${esc(communityName(id))}</a>`;
@@ -461,7 +473,7 @@ function postCard(p, full = false) {
     <div>
     <div class="meta">
     ${communityLink(p.communityId)}
-    ${userLink(p.author)} ${followButton(p.authorId)}· ${timeAgo(p.created)}
+    ${userLink(p.author, authorBadges(p.authorBadges, p.communityId))} ${followButton(p.authorId)}· ${timeAgo(p.created)}
     </div>
     <h2 onclick="${open}">${esc(p.title)}</h2>
     ${link}
@@ -565,12 +577,14 @@ async function postView(user) {
         state.replyDrafts = {};
     }
     api.recordPostView(state.postId).catch(() => {});
-    const authorTools = p.author === user.name
+    // Authors can delete their own post; admins and the community's moderators can remove anyone's.
+    const mine = p.authorId === user.id;
+    const authorTools = mine || p.canRemove
     ? `<div class="card meta">
-    <button class="link" onclick="go('analytics',{analyticsPostId:${js(p.id)}})">View post analytics</button>
-    <button class="link danger" onclick="removePost(${js(p.id)})">Delete post</button>
+    ${mine ? `<button class="link" onclick="go('analytics',{analyticsPostId:${js(p.id)}})">View post analytics</button>` : ''}
+    <button class="link danger" onclick="removePost(${js(p.id)}, ${mine})">${mine ? 'Delete post' : 'Remove post'}</button>
     </div>` : '';
-    const comments = p.comments.map(commentView).join('') || '<div class="empty">Be the first to comment.</div>';
+    const comments = p.comments.map((c) => commentView(c, p.canRemove, p.communityId)).join('') || '<div class="empty">Be the first to comment.</div>';
     return `
     <button class="link" onclick="history.state?.inApp ? history.back() : go('home')">← Back</button>
     ${postCard(p, true)}
@@ -754,7 +768,9 @@ function selectAnalyticsPost(id) {
     render();
 }
 
-function commentView(c) {
+// canRemove: the viewer is an admin or moderates this post's community, so they can remove any comment.
+function commentView(c, canRemove = false, communityId = null) {
+    const mine = c.authorId === state.user?.id;
     const replyForm = state.replyTo === c.id ? `
     <label for="replyBody">Reply to u/${esc(c.author)}</label>
     <textarea id="replyBody" oninput="state.replyDrafts[${js(c.id)}]=this.value">${esc(state.replyDrafts[c.id] || '')}</textarea>
@@ -763,14 +779,15 @@ function commentView(c) {
     <button onclick="setReplyTo(null)">Cancel</button>
     </div>` : '';
     return `<div class="comment">
-    <div class="meta">${userLink(c.author)} ${c.deleted ? '' : followButton(c.authorId)}· ${timeAgo(c.created)}</div>
+    <div class="meta">${userLink(c.author, c.deleted ? undefined : authorBadges(c.authorBadges, communityId))} ${c.deleted ? '' : followButton(c.authorId)}· ${timeAgo(c.created)}</div>
     ${esc(c.body)}
     ${c.deleted ? '' : `<div class="meta row">
     <span class="votes inline" data-comment-vote="${esc(c.id)}" data-vote="${c.vote}">${voteButtons(c, `voteComment(${js(c.id)},`)}</span>
     <button class="link" onclick="setReplyTo(${js(c.id)})">Reply</button>
+    ${mine || canRemove ? `<button class="link danger" onclick="removeComment(${js(c.id)}, ${mine})">${mine ? 'Delete' : 'Remove'}</button>` : ''}
     </div>`}
     ${replyForm}
-    ${c.replies.map(commentView).join('')}
+    ${c.replies.map((r) => commentView(r, canRemove, communityId)).join('')}
     </div>`;
 }
 
@@ -791,11 +808,19 @@ async function submitComment(parentId) {
     } catch (err) { fail(err); }
 }
 
-async function removePost(id) {
-    if (!confirm('Delete this post? This can’t be undone.')) return;
+async function removePost(id, mine = true) {
+    if (!confirm(mine ? 'Delete this post? This can’t be undone.' : 'Remove this post for everyone? This can’t be undone.')) return;
     try {
         await api.deletePost(id);
         go('home');
+    } catch (err) { fail(err); }
+}
+
+async function removeComment(id, mine = true) {
+    if (!confirm(mine ? 'Delete this comment?' : 'Remove this comment for everyone?')) return;
+    try {
+        await api.deleteComment(state.postId, id);
+        render();
     } catch (err) { fail(err); }
 }
 
@@ -1030,7 +1055,7 @@ async function userView(viewer) {
     <div class="row">
     ${avatarView(u, 'lg')}
     <div>
-    <h2 class="flush">u/${esc(u.name)}</h2>
+    <h2 class="flush">u/${esc(u.name)}${userBadges({ admin: u.isAdmin })}</h2>
     <div class="meta">${esc(u.displayName)}${joined} ${followButton(u.id)}</div>
     </div>
     </div>
@@ -1054,7 +1079,7 @@ async function followListView() {
         followList = { key, ...page };
     }
     const rows = followList.users.map((u) =>
-        `<li class="row">${avatarView(u)}<div>${userLink(u.name)}<div class="meta">${esc(u.displayName)} ${followButton(u.id)}</div></div></li>`).join('');
+        `<li class="row">${avatarView(u)}<div>${userLink(u.name, { admin: u.isAdmin })}<div class="meta">${esc(u.displayName)} ${followButton(u.id)}</div></div></li>`).join('');
     if (!rows) return `<div class="empty">${state.userList === 'followers' ? 'No followers yet.' : 'Not following anyone yet.'}</div>`;
     const more = followList.nextCursor ? '<button class="load-more" onclick="loadMoreFollows()">Load more</button>' : '';
     return `<div class="card"><ul class="user-list">${rows}</ul></div>${more}`;
@@ -1078,7 +1103,7 @@ function profileView(u) {
     <div class="row">
     ${avatarView(u, 'lg')}
     <div>
-    <h2 class="flush">u/${esc(u.name)}</h2>
+    <h2 class="flush">u/${esc(u.name)}${userBadges({ admin: u.isAdmin })}</h2>
     <div class="meta">${esc(u.displayName)} · ${esc(u.email)}${joined}</div>
     </div>
     <span class="spacer"></span>
