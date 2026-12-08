@@ -6,7 +6,7 @@ import { findAttachableMediaIds } from "./media.js";
 import { generatePublicId } from "./publicId.js";
 
 const withPostDetails = {
-  author: { select: { username: true } },
+  author: { select: { username: true, role: true } },
   media: {
     orderBy: { position: "asc" },
     select: {
@@ -34,7 +34,7 @@ export class MediaUnavailableError extends Error {
 }
 
 const withCommentDetails = {
-  author: { select: { username: true } },
+  author: { select: { username: true, role: true } },
 } as const;
 
 export type FeedSort = "hot" | "new" | "top";

@@ -4,6 +4,7 @@
 // controller/postController.ts
 import type { Request, Response } from "express";
 import * as db from "../db/index.js";
+import type { UserRole } from "../db/index.js";
 import * as postService from "../services/postService.js";
 import * as mediaService from "../services/mediaService.js";
 import { authenticatedUser } from "../middleware/auth.js";
@@ -55,7 +56,8 @@ type PostList = Awaited<ReturnType<typeof db.listCommunityPosts>>;
 
 // Adds the viewer's vote on each post and signed URLs for each post's media.
 async function withDetails(posts: PostList, viewerId?: string) {
-  return Promise.all((await postService.withViewerVotes(posts, viewerId)).map((post) => mediaService.withMediaUrls(post)));
+  const badged = await postService.withAuthorBadges(posts, (post) => post.communityId);
+  return Promise.all((await postService.withViewerVotes(badged, viewerId)).map((post) => mediaService.withMediaUrls(post)));
 }
 
 // Sends one page of a feed. `extra` adds fields to the response, e.g. a community's pinned posts.
@@ -72,10 +74,10 @@ async function rejectBanned(res: Response, communityId: string, userId: string):
 }
 
 // The authorId to pass to db.deletePost or db.deleteComment: the user's own ID if they wrote it,
-// null (no author check) if they moderate the community, or undefined if they can't delete it.
-async function deleteAs(authorId: string, communityId: string, userId: string): Promise<string | null | undefined> {
-  if (authorId === userId) return userId;
-  return (await db.isModerator(communityId, userId)) ? null : undefined;
+// null (no author check) if they're an admin or moderate the community, or undefined if they can't delete it.
+async function deleteAs(authorId: string, communityId: string, user: { id: string; role: UserRole }): Promise<string | null | undefined> {
+  if (authorId === user.id) return user.id;
+  return (await db.canRemoveContent(communityId, user)) ? null : undefined;
 }
 
 // Reads mediaIds for a new post. Sends a 400 and returns null if they're invalid.
@@ -109,11 +111,17 @@ async function findPost(req: Request<{ postId: string }>, res: Response) {
 }
 
 //GET /api/posts/:postId
+// viewerCanRemove says whether the viewer can remove other people's posts and comments here (admins and
+// the community's moderators), so clients know when to offer it. Authors can always delete their own.
 export async function getPost(req: Request<{ postId: string }>, res: Response) {
   const post = await findPost(req, res);
   if (!post) return;
-  const [withVote] = await postService.withViewerVotes([post], req.auth?.user.id);
-  res.json(await mediaService.withMediaUrls(withVote!));
+  const viewer = req.auth?.user;
+  const [[withVote], viewerCanRemove] = await Promise.all([
+    postService.withAuthorBadges([post], (p) => p.communityId).then((badged) => postService.withViewerVotes(badged, viewer?.id)),
+    viewer ? db.canRemoveContent(post.communityId, viewer) : false,
+  ]);
+  res.json({ ...(await mediaService.withMediaUrls(withVote!)), viewerCanRemove });
 }
 
 //POST /api/posts
@@ -212,16 +220,16 @@ export async function updatePost(req: Request<{ postId: string }>, res: Response
 }
 
 //DELETE /api/posts/:postId
-// The author or a moderator of the post's community can delete it.
+// The author, an admin, or a moderator of the post's community can delete it.
 export async function deletePost(req: Request<{ postId: string }>, res: Response) {
-  const userId = authenticatedUser(req).id;
+  const user = authenticatedUser(req);
 
   const post = await findPost(req, res);
   if (!post) return;
 
-  const authorId = await deleteAs(post.authorId, post.communityId, userId);
+  const authorId = await deleteAs(post.authorId, post.communityId, user);
   if (authorId === undefined || !(await db.deletePost(post.id, authorId))) {
-    return res.status(403).json({ error: "You are not the author of this post or a moderator of its community" });
+    return res.status(403).json({ error: "Only the author, an admin, or a moderator of its community can delete this post" });
   }
   // The post's files go too: from storage and from the database.
   await mediaService.purgeMedia(post.media.map(({ media }) => media));
@@ -323,7 +331,7 @@ export async function unvotePost(req: Request<{ postId: string }>, res: Response
 export async function listComments(req: Request<{ postId: string }>, res: Response) {
   const post = await findPost(req, res);
   if (!post) return;
-  res.json(await postService.listCommentThreads(post.id, req.auth?.user.id));
+  res.json(await postService.listCommentThreads(post.id, post.communityId, req.auth?.user.id));
 }
 
 //POST /api/posts/:postId/comments
@@ -389,18 +397,18 @@ export async function updateComment(
 
 // DELETE /api/posts/:postId/comments/:commentId
 // Replies stay in the thread under the deleted comment, which keeps its place with a null body.
-// The author or a moderator of the post's community can delete it.
+// The author, an admin, or a moderator of the post's community can delete it.
 export async function deleteComment(
   req: Request<{ postId: string; commentId: string }>,
   res: Response,
 ) {
-  const userId = authenticatedUser(req).id;
+  const user = authenticatedUser(req);
   const comment = await findComment(req, res);
   if (!comment) return;
 
-  const authorId = await deleteAs(comment.authorId, comment.communityId, userId);
+  const authorId = await deleteAs(comment.authorId, comment.communityId, user);
   if (authorId === undefined || !(await db.deleteComment(comment.id, authorId))) {
-    return res.status(403).json({ error: "You are not the author of this comment or a moderator of its community" });
+    return res.status(403).json({ error: "Only the author, an admin, or a moderator of its community can delete this comment" });
   }
   res.status(204).end();
 }

@@ -34,15 +34,20 @@ const toUser = (u) => ({
   displayName: u.displayName,
   email: u.email,
   isDeveloper: Boolean(u.isDeveloper),
+  isAdmin: u.role === 'admin',
   bio: u.bio ?? '',
   joined: u.createdAt ? Date.parse(u.createdAt) : null,
   avatarUrl: u.avatar ? u.avatar.url : null
 });
 
+// admin: a site admin (shown everywhere). mod: moderates the community this post or comment is in.
+const toBadges = (author) => ({admin: author?.role === 'admin', mod: Boolean(author?.isModerator)});
+
 const toComment = (c) => ({
   id: c.id,
   author: c.author ? c.author.username : '[deleted]',
   authorId: c.authorId,
+  authorBadges: toBadges(c.author),
   body: c.body ?? '[deleted]',
   deleted: Boolean(c.deletedAt),
   created: Date.parse(c.createdAt),
@@ -85,6 +90,7 @@ const toPost = (p, comments = null) => ({
   communityId: p.communityId,
   author: p.author.username,
   authorId: p.authorId,
+  authorBadges: toBadges(p.author),
   postType: p.postType,
   title: p.title,
   body: p.body ?? '',
@@ -93,6 +99,8 @@ const toPost = (p, comments = null) => ({
   score: p.score,
   vote: p.viewerVote ?? 0,
   created: Date.parse(p.createdAt),
+  // Only on a single post: whether the viewer can remove others' posts and comments here (admin or moderator).
+  canRemove: Boolean(p.viewerCanRemove),
   comments
 });
 
@@ -197,6 +205,7 @@ const api = {
   createPost: async ({communityId, title, body, postType = 'text', externalUrl, mediaIds}) =>
     toPost(await request('POST', '/posts', {communityId, postType, title, body, externalUrl, mediaIds})),
   deletePost: async (id) => { await request('DELETE', `/posts/${id}`); },
+  deleteComment: async (postId, commentId) => { await request('DELETE', `/posts/${postId}/comments/${commentId}`); },
 
   votePost: (id, value) => value
     ? request('PUT', `/posts/${id}/vote`, {value})

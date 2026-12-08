@@ -1,3 +1,4 @@
+import type { UserRole } from "../generated/prisma/client.js";
 import { prisma } from "./client.js";
 
 const withUser = { user: { select: { id: true, username: true, displayName: true } } } as const;
@@ -10,6 +11,26 @@ export async function isModerator(communityId: string, userId: string): Promise<
     select: { userId: true },
   });
   return row !== null;
+}
+
+// Whether the user can remove other people's posts and comments in the community.
+// Admins can in every community; moderators only in the communities they moderate.
+export async function canRemoveContent(communityId: string, user: { id: string; role: UserRole }): Promise<boolean> {
+  return user.role === "admin" || (await isModerator(communityId, user.id));
+}
+
+// For badges: which of these (community, user) pairs are moderator roles. Returns keys "communityId:userId".
+// One query for a whole page of posts or comments.
+export async function findModeratorPairs(pairs: { communityId: string; userId: string }[]): Promise<Set<string>> {
+  if (pairs.length === 0) return new Set();
+  const rows = await prisma.communityModerator.findMany({
+    where: {
+      communityId: { in: [...new Set(pairs.map((p) => p.communityId))] },
+      userId: { in: [...new Set(pairs.map((p) => p.userId))] },
+    },
+    select: { communityId: true, userId: true },
+  });
+  return new Set(rows.map((row) => `${row.communityId}:${row.userId}`));
 }
 
 export function listModerators(communityId: string) {

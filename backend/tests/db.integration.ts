@@ -30,6 +30,8 @@ import {
   recordPostShare,
   addModerator,
   banUser,
+  canRemoveContent,
+  findModeratorPairs,
   isBanned,
   isModerator,
   listBans,
@@ -55,6 +57,7 @@ import {
   listUserPosts,
   deleteUser,
   setAvatar,
+  setUserRole,
   updateProfile,
 } from "../src/db/index.js";
 import type { FeedOptions, PageCursor } from "../src/db/index.js";
@@ -341,6 +344,61 @@ test("community moderation", async () => {
   assert.equal(await isBanned(community.id, member!.id), false);
 });
 
+test("admins remove content everywhere, moderators only in their communities", async () => {
+  const suffix = `${Date.now()}`;
+  const [admin, mod, member] = await Promise.all(
+    ["admin", "rmod", "rmember"].map((name) =>
+      createUser({
+        username: `${name}_${suffix}`,
+        email: `${name}_${suffix}@example.com`,
+        passwordHash: "test-hash",
+        displayName: name,
+      }),
+    ),
+  );
+  createdUserIds.push(admin!.id, mod!.id, member!.id);
+
+  // Everyone starts as a regular user; only setUserRole makes an admin.
+  assert.equal(admin!.role, "user");
+  assert.equal(await setUserRole(admin!.username, "admin"), true);
+  assert.equal(await setUserRole(`nobody_${suffix}`, "admin"), false);
+  const asAdmin = { id: admin!.id, role: "admin" as const };
+  const asMod = { id: mod!.id, role: "user" as const };
+  const asMember = { id: member!.id, role: "user" as const };
+
+  // The role reaches every request through the session, and the profile shows it.
+  const tokenHash = `test-role-${suffix}`;
+  await createSession(admin!.id, tokenHash, new Date(Date.now() + 60_000));
+  assert.equal((await getActiveSessionByTokenHash(tokenHash))?.user.role, "admin");
+  assert.equal((await getProfile(admin!.id))?.role, "admin");
+
+  // mod moderates "theirs" but not "elsewhere"; the admin moderates neither.
+  const theirs = await createCommunity({ creatorId: mod!.id, slug: `theirs-${suffix}`, name: "Theirs" });
+  const elsewhere = await createCommunity({ creatorId: member!.id, slug: `elsewhere-${suffix}`, name: "Elsewhere" });
+  createdCommunityIds.push(theirs.id, elsewhere.id);
+  await removeModerator(elsewhere.id, mod!.id);
+
+  assert.equal(await canRemoveContent(theirs.id, asMod), true);
+  assert.equal(await canRemoveContent(elsewhere.id, asMod), false);
+  assert.equal(await canRemoveContent(theirs.id, asAdmin), true);
+  assert.equal(await canRemoveContent(elsewhere.id, asAdmin), true);
+  assert.equal(await canRemoveContent(theirs.id, asMember), false);
+
+  // Moderator badges: one lookup answers for a whole page, and only where each person moderates.
+  const badges = await findModeratorPairs([
+    { communityId: theirs.id, userId: mod!.id },
+    { communityId: elsewhere.id, userId: mod!.id },
+    { communityId: elsewhere.id, userId: member!.id },
+    { communityId: theirs.id, userId: admin!.id },
+  ]);
+  assert.deepEqual([...badges].sort(), [`${theirs.id}:${mod!.id}`, `${elsewhere.id}:${member!.id}`].sort());
+  assert.equal((await findModeratorPairs([])).size, 0);
+
+  // Back to a regular user, the former admin can't any more.
+  assert.equal(await setUserRole(admin!.username, "user"), true);
+  assert.equal(await canRemoveContent(elsewhere.id, { id: admin!.id, role: (await getProfile(admin!.id))!.role }), false);
+});
+
 test("profile settings", async () => {
   const suffix = `${Date.now()}`;
   const user = await createUser({
@@ -425,6 +483,7 @@ test("public profiles", async () => {
     username: user.username,
     displayName: "Steve",
     bio: "Hi there",
+    role: "user",
     createdAt: user.createdAt,
     avatarMedia: null,
     _count: { followers: 0, following: 0 },
@@ -453,7 +512,7 @@ test("followers, following, and a user's posts", async () => {
   const names = (users: { username: string }[]) => users.map((u) => u.username);
   assert.deepEqual(names(await listFollowers(star.id, { limit: 10 })), [ann.username, bob.username]);
   assert.deepEqual(await listFollowers(star.id, { limit: 1 }), [
-    { id: ann.id, username: ann.username, displayName: "ann", avatarMedia: null },
+    { id: ann.id, username: ann.username, displayName: "ann", role: "user", avatarMedia: null },
   ]);
   assert.deepEqual(names(await listFollowers(star.id, { limit: 10, after: ann.username })), [bob.username]);
   assert.deepEqual(names(await listFollowing(star.id, { limit: 10 })), [ann.username]);

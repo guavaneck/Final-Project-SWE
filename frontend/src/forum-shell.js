@@ -64,7 +64,7 @@ function updateShell(loggedIn) {
     if (!loggedIn) closeForumSearch();
     accountMenu.hidden = !user;
     if (!user) accountMenu.open = false;
-    $('accountName').textContent = user ? user.name : '';
+    $('accountName').innerHTML = user ? esc(user.name) + userBadges({ admin: user.isAdmin }) : '';
     $('accountEmail').textContent = user ? user.email : '';
     $('accountAvatar').textContent = user ? user.name.charAt(0).toUpperCase() : '';
     const showPopular = loggedIn && state.communities.length > 0
