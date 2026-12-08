@@ -7,6 +7,7 @@ import * as db from "../db/index.js";
 import * as postService from "../services/postService.js";
 import * as mediaService from "../services/mediaService.js";
 import { authenticatedUser } from "../middleware/auth.js";
+import { findUser } from "./userController.js";
 
 const POST_TYPES = ["text", "link", "media"] as const;
 const DEFAULT_PAGE_SIZE = 20;
@@ -253,6 +254,16 @@ export async function communityFeed(req: Request<{ communityId: string }>, res: 
   const viewerId = req.auth?.user.id;
   const pinned = page.cursor ? undefined : { pinned: await withDetails(await db.listPinnedPosts(communityId), viewerId) };
   await sendPage(res, await db.listCommunityPosts(communityId, page), page.limit, viewerId, pinned);
+}
+
+//GET /api/users/:username/posts
+export async function userFeed(req: Request<{ username: string }>, res: Response) {
+  const user = await findUser(req, res);
+  if (!user) return;
+  const page = readPage(req, res);
+  if (!page) return;
+
+  await sendPage(res, await db.listUserPosts(user.id, page), page.limit, req.auth?.user.id);
 }
 
 // Sends a 403 and returns false if the user doesn't moderate the post's community.

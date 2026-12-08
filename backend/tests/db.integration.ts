@@ -49,6 +49,10 @@ import {
   getPasswordHash,
   getProfile,
   getPublicProfile,
+  getUserIdByUsername,
+  listFollowers,
+  listFollowing,
+  listUserPosts,
   deleteUser,
   setAvatar,
   updateProfile,
@@ -423,11 +427,53 @@ test("public profiles", async () => {
     bio: "Hi there",
     createdAt: user.createdAt,
     avatarMedia: null,
+    _count: { followers: 0, following: 0 },
   });
   assert.equal(await getPublicProfile(`nobody_${suffix}`), null);
 
   assert.equal(await deleteUser(user.id), true);
   assert.equal(await getPublicProfile(user.username), null);
+});
+
+test("followers, following, and a user's posts", async () => {
+  const suffix = `${Date.now()}`;
+  const user = (name: string) =>
+    createUser({ username: `${name}_${suffix}`, email: `${name}_${suffix}@example.com`, passwordHash: "test-hash", displayName: name });
+  const star = await user("star");
+  const ann = await user("ann");
+  const bob = await user("bob");
+  const gone = await user("gone");
+  createdUserIds.push(star.id, ann.id, bob.id, gone.id);
+
+  for (const fan of [ann, bob, gone]) await followUser(fan.id, star.id);
+  await followUser(star.id, ann.id);
+  await followUser(star.id, gone.id);
+  assert.equal(await deleteUser(gone.id), true);
+
+  const names = (users: { username: string }[]) => users.map((u) => u.username);
+  assert.deepEqual(names(await listFollowers(star.id, { limit: 10 })), [ann.username, bob.username]);
+  assert.deepEqual(await listFollowers(star.id, { limit: 1 }), [
+    { id: ann.id, username: ann.username, displayName: "ann", avatarMedia: null },
+  ]);
+  assert.deepEqual(names(await listFollowers(star.id, { limit: 10, after: ann.username })), [bob.username]);
+  assert.deepEqual(names(await listFollowing(star.id, { limit: 10 })), [ann.username]);
+  assert.deepEqual((await getPublicProfile(star.username))?._count, { followers: 2, following: 1 });
+  assert.deepEqual(await getUserIdByUsername(star.username), { id: star.id });
+  assert.equal(await getUserIdByUsername(gone.username), null);
+
+  const open = await createCommunity({ creatorId: star.id, slug: `open-${suffix}`, name: "Open" });
+  const hidden = await createCommunity({ creatorId: star.id, slug: `hidden-${suffix}`, name: "Hidden", visibility: "private" });
+  createdCommunityIds.push(open.id, hidden.id);
+  const post = (authorId: string, communityId: string, title: string) =>
+    createPost({ authorId, communityId, postType: "text", title, body: "x" });
+  const older = await post(star.id, open.id, "Older");
+  const newer = await post(star.id, open.id, "Newer");
+  await post(star.id, hidden.id, "Private");
+  await post(ann.id, open.id, "Someone else's");
+  const removed = await post(star.id, open.id, "Removed");
+  assert.equal(await deletePost(removed.id, star.id), true);
+
+  assert.deepEqual((await listUserPosts(star.id)).map((p) => p.id), [newer.id, older.id]);
 });
 
 test("Google sign-in never takes over an existing account by email", async () => {

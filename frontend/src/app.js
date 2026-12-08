@@ -3,6 +3,7 @@ const state = {
     communityId: null,
     postId: null,
     username: null,
+    userList: null,
     feedSort: 'hot',
     feedRange: 'all',
     communities: [],
@@ -49,15 +50,18 @@ const communityName = (id) =>
 const userLink = (name) =>
     `<a class="user-link" href="/u/${esc(encodeURIComponent(name))}" onclick="event.preventDefault(); go('user',{username:${js(name)}})">u/${esc(name)}</a>`;
 
+const communityLink = (id) =>
+    `<a class="tag" href="/communities/${esc(encodeURIComponent(id))}" onclick="event.preventDefault(); go('home',{communityId:${js(id)}})">c/${esc(communityName(id))}</a>`;
+
 function go(view, extra = {}) {
     closeShellMenus();
     if (state.view === 'gameDev' && view !== 'gameDev') stopGame();
     clearUploads();
     resetFeed();
-    const next = { view, communityId: null, postId: null, username: null, replyTo: null, analyticsPostId: null, searchQuery: '', searchSubmitted: false, ...extra };
+    const next = { view, communityId: null, postId: null, username: null, userList: null, replyTo: null, analyticsPostId: null, searchQuery: '', searchSubmitted: false, ...extra };
     const path = pathFor(next);
     if (location.pathname + location.search !== path) {
-        history.pushState({}, '', path);
+        history.pushState({ inApp: true }, '', path);
         window.scrollTo(0, 0);
     }
     Object.assign(state, next);
@@ -81,7 +85,7 @@ function pathFor(next) {
     if (next.view === 'analytics') return '/analytics';
     if (next.view === 'popular') return '/popular';
     if (next.view === 'profile') return '/profile';
-    if (next.view === 'user' && next.username) return `/u/${encodeURIComponent(next.username)}`;
+    if (next.view === 'user' && next.username) return `/u/${encodeURIComponent(next.username)}${next.userList ? '/' + next.userList : ''}`;
     if (next.view === 'newPost') return '/posts/new';
     if (next.view === 'newCommunity') return '/communities/new';
     if (next.view === 'home') return (next.communityId ? `/communities/${encodeURIComponent(next.communityId)}` : '/') + feedQuery();
@@ -103,8 +107,8 @@ function stateFromPath(pathname) {
     if (analyticsPost) return { view: 'analytics', communityId: null, postId: null, analyticsPostId: analyticsPost[1] };
     const community = /^\/communities\/([0-9a-f-]{36})$/i.exec(pathname);
     if (community) return { view: 'home', communityId: community[1], postId: null };
-    const user = /^\/u\/([a-z0-9_]{3,32})$/i.exec(pathname);
-    if (user) return { view: 'user', communityId: null, postId: null, username: user[1].toLowerCase() };
+    const user = /^\/u\/([a-z0-9_]{3,32})(?:\/(followers|following))?$/i.exec(pathname);
+    if (user) return { view: 'user', communityId: null, postId: null, username: user[1].toLowerCase(), userList: user[2]?.toLowerCase() ?? null };
     return null;
 }
 
@@ -322,32 +326,37 @@ async function logout() {
 // so re-renders (following, joining, notices) don't throw you back to the first page.
 let feed = { key: null, posts: [], nextCursor: null, loading: false, error: null };
 let feedObserver = null;
+let followList = { key: null, users: [], nextCursor: null };
 
 const feedKey = () => state.view === 'home'
     ? [state.view, state.communityId, state.feedSort, state.feedSort === 'top' ? state.feedRange : ''].join('|')
-    : state.view;
+    : [state.view, state.username, state.userList].join('|');
 const feedOrder = () => ({ sort: state.feedSort, t: state.feedRange });
+const loadFeedPage = (cursor) => state.view === 'user'
+    ? api.listUserPosts(state.username, cursor)
+    : api.listPosts(state.communityId, { ...feedOrder(), cursor });
 
 function resetFeed() {
     feedObserver?.disconnect();
     feedObserver = null;
     feed = { key: null, posts: [], nextCursor: null, loading: false, error: null };
+    followList = { key: null, users: [], nextCursor: null };
 }
 
 async function feedView() {
     const key = feedKey();
-    const popular = state.view === 'popular';
+    const home = state.view === 'home';
     if (feed.key !== key) {
         const current = renderCount;
-        const page = popular ? await api.popularPosts() : await api.listPosts(state.communityId, feedOrder());
+        const page = state.view === 'popular' ? await api.popularPosts() : await loadFeedPage();
         if (current !== renderCount) return '';
         feed = { key, posts: page.posts, nextCursor: page.nextCursor, loading: false, error: null };
     }
-    const empty = !popular && state.feedSort === 'top' && state.feedRange !== 'all'
+    const empty = home && state.feedSort === 'top' && state.feedRange !== 'all'
         ? 'No posts in this time range.'
         : 'No posts yet.';
     const list = feed.posts.map((p) => postCard(p)).join('') || `<div class="empty">${empty}</div>`;
-    return (popular ? '' : feedHeadingView()) + `<div id="feedPosts">${list}</div><div id="feedMore">${feedMoreView()}</div>`;
+    return (home ? feedHeadingView() : '') + `<div id="feedPosts">${list}</div><div id="feedMore">${feedMoreView()}</div>`;
 }
 
 function feedHeadingView() {
@@ -405,7 +414,7 @@ async function loadMorePosts() {
     feed.error = null;
     if ($('feedMore')) $('feedMore').innerHTML = feedMoreView();
     try {
-        const page = await api.listPosts(state.communityId, { ...feedOrder(), cursor: feed.nextCursor });
+        const page = await loadFeedPage(feed.nextCursor);
         if (feed !== current) return;
         const seen = new Set(feed.posts.map((p) => p.id));
         const added = page.posts.filter((p) => !seen.has(p.id));
@@ -451,7 +460,7 @@ function postCard(p, full = false) {
     <div class="votes" data-post-vote="${esc(p.id)}" data-vote="${p.vote}">${voteButtons(p, `vote(${js(p.id)},`)}</div>
     <div>
     <div class="meta">
-    <span class="tag">c/${esc(communityName(p.communityId))}</span>
+    ${communityLink(p.communityId)}
     ${userLink(p.author)} ${followButton(p.authorId)}· ${timeAgo(p.created)}
     </div>
     <h2 onclick="${open}">${esc(p.title)}</h2>
@@ -563,7 +572,7 @@ async function postView(user) {
     </div>` : '';
     const comments = p.comments.map(commentView).join('') || '<div class="empty">Be the first to comment.</div>';
     return `
-    <button class="link" onclick="go('home')">← Back</button>
+    <button class="link" onclick="history.state?.inApp ? history.back() : go('home')">← Back</button>
     ${postCard(p, true)}
     <div class="card meta"><button class="link" onclick="shareCurrentPost()">↗ Share post</button></div>
     ${authorTools}
@@ -866,6 +875,8 @@ async function submitPost() {
             externalUrl: postType === 'link' ? $('postUrl').value.trim() : undefined,
             mediaIds
         });
+        history.replaceState(history.state, '', `/posts/${encodeURIComponent(post.id)}`);
+        window.scrollTo(0, 0);
         go('post', { postId: post.id });
     } catch (err) {
         if (err.status === 401) return fail(err);
@@ -1006,9 +1017,14 @@ function avatarView(u, size = '') {
 }
 
 async function userView(viewer) {
-    const u = await api.getPublicUser(state.username);
+    const [u, content] = await Promise.all([
+        api.getPublicUser(state.username),
+        state.userList ? followListView() : feedView()
+    ]);
     const joined = u.joined
         ? ` · Joined ${new Date(u.joined).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}` : '';
+    const tab = (list, label) =>
+        `<button id="user-tab-${list || 'posts'}" type="button" aria-pressed="${state.userList === list}" onclick="go('user',{username:${js(u.name)}${list ? `,userList:'${list}'` : ''}})">${label}</button>`;
     return `
     <div class="card">
     <div class="row">
@@ -1020,7 +1036,38 @@ async function userView(viewer) {
     </div>
     ${u.bio ? `<p>${esc(u.bio)}</p>` : ''}
     ${u.id === viewer.id ? `<div class="row top-gap"><button onclick="go('profile')">Edit profile</button></div>` : ''}
-    </div>`;
+    </div>
+    <div class="row feed-sort" role="group" aria-label="Profile sections">
+    ${tab(null, 'Posts')}
+    ${tab('followers', `${u.followerCount.toLocaleString()} ${u.followerCount === 1 ? 'Follower' : 'Followers'}`)}
+    ${tab('following', `${u.followingCount.toLocaleString()} Following`)}
+    </div>
+    ${content}`;
+}
+
+async function followListView() {
+    const key = feedKey();
+    if (followList.key !== key) {
+        const current = renderCount;
+        const page = await api.listFollows(state.username, state.userList);
+        if (current !== renderCount) return '';
+        followList = { key, ...page };
+    }
+    const rows = followList.users.map((u) =>
+        `<li class="row">${avatarView(u)}<div>${userLink(u.name)}<div class="meta">${esc(u.displayName)} ${followButton(u.id)}</div></div></li>`).join('');
+    if (!rows) return `<div class="empty">${state.userList === 'followers' ? 'No followers yet.' : 'Not following anyone yet.'}</div>`;
+    const more = followList.nextCursor ? '<button class="load-more" onclick="loadMoreFollows()">Load more</button>' : '';
+    return `<div class="card"><ul class="user-list">${rows}</ul></div>${more}`;
+}
+
+async function loadMoreFollows() {
+    const current = followList;
+    try {
+        const page = await api.listFollows(state.username, state.userList, current.nextCursor);
+        if (followList !== current) return;
+        followList = { ...current, users: [...current.users, ...page.users], nextCursor: page.nextCursor };
+        render();
+    } catch (err) { fail(err); }
 }
 
 function profileView(u) {

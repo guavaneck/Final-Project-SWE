@@ -121,7 +121,10 @@ const api = {
 
   // Users
   getUser: async () => toUser((await request('GET', '/auth/me')).user),
-  getPublicUser: async (username) => toUser((await request('GET', `/users/${encodeURIComponent(username)}`)).user),
+  getPublicUser: async (username) => {
+    const {user} = await request('GET', `/users/${encodeURIComponent(username)}`);
+    return {...toUser(user), followerCount: user._count.followers, followingCount: user._count.following};
+  },
   updateUser: async ({username, displayName, bio}) =>
     toUser((await request('PATCH', '/users/me', {username, displayName, bio})).user),
   // Signs out the user's other sessions; this one stays logged in.
@@ -135,6 +138,11 @@ const api = {
   listFollowing: async () => new Set(await request('GET', '/users/me/following')),
   followUser: (id) => request('PUT', `/users/${id}/follow`),
   unfollowUser: (id) => request('DELETE', `/users/${id}/follow`),
+  listFollows: async (username, list, cursor) => {
+    const query = cursor ? `?${new URLSearchParams({cursor})}` : '';
+    const data = await request('GET', `/users/${encodeURIComponent(username)}/${list}${query}`);
+    return {users: data.users.map(toUser), nextCursor: data.nextCursor};
+  },
 
   // Communities
   listCommunities: async () => (await request('GET', '/communities')).map((c) => ({
@@ -172,6 +180,12 @@ const api = {
   popularPosts: async () => {
     const posts = await request('GET', '/posts/popular');
     return {posts: posts.map((p) => toPost(p)), nextCursor: null};
+  },
+  listUserPosts: async (username, cursor) => {
+    const params = new URLSearchParams({sort: 'new'});
+    if (cursor) params.set('cursor', cursor);
+    const data = await request('GET', `/users/${encodeURIComponent(username)}/posts?${params}`);
+    return {posts: data.posts.map((p) => toPost(p)), nextCursor: data.nextCursor ?? null};
   },
   getPost: async (id) => {
     const [post, comments] = await Promise.all([
