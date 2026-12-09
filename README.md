@@ -1,4 +1,21 @@
-# Social App
+# Share Square
+
+Share Square is a community forum. People join communities, post text, links, images, videos, and playable PICO-8 games, and vote and comment on each other's posts. Creators get analytics for their posts and their YouTube channel.
+
+**Version 1.0.0.** Release notes are on the [Releases](https://github.com/guavaneck/Final-Project-SWE/releases) page.
+
+## Features
+
+- **Accounts:** register with a username and password or with Google, a profile picture and bio, and a Settings page for the password, birthday, privacy, and Google sign-in.
+- **Profiles and following:** public profiles at `/u/<username>` with a user's posts, followers, and following. Private accounts approve follow requests, and only mutual connections see their details.
+- **Communities:** create, join, and leave communities at `/c/<name>`. Moderators can pin posts, ban users, and set a logo and banner.
+- **Posts:** text, link, image and video, and PICO-8 game posts, with threaded comments and voting.
+- **Feeds:** a home feed, community feeds, and profile feeds, sorted by Hot, New, or Top and loaded as you scroll.
+- **Search:** search posts and communities, with suggestions while typing and trending searches.
+- **Moderation:** per-community moderators and site-wide admins, marked with badges next to their names.
+- **Creator analytics:** views, shares, and votes for your posts over time, plus YouTube channel analytics.
+
+To run it on your own computer, follow [Local database](#local-database). To put it online, see [Deploying to Render](#deploying-to-render).
 
 ## Local database
 
@@ -223,6 +240,16 @@ Any other `sort` or `t` returns `400`. Send the same `sort` and `t` with each `c
 - `DELETE /api/communities/:communityId/membership` (authenticated) leaves a community. Moderators can leave and keep their moderator role.
 
 Joining and leaving are repeatable. Both return `{ "memberCount": number, "viewerJoined": boolean }`, and an unknown community returns `404`.
+
+## Search
+
+Search covers post titles and bodies, and community names, in public communities only. Each word must match, and the last word can be the start of a word, so results appear while typing. All search endpoints need a login.
+
+- `GET /api/search/suggestions?q=` returns up to 4 matching `posts` and `communities` for the search box. With an empty `q`, it returns `trending` (up to 6 searches made by at least 3 people in the past 7 days) and the 3 public communities with the most members.
+- `GET /api/search?q=` returns up to 25 matching `posts` (each with `id`, `title`, an `excerpt` of the body, and its `community` name) and up to 10 `communities`, best matches first.
+- `POST /api/search` with `{ "q": "..." }` returns the same results and counts the search toward trending. Only searches that appear in a matching post title or community name are counted, and they're forgotten after 7 days.
+
+Searches are up to 120 characters; longer ones return `400`. In the app, results are at `/search`.
 
 ## Moderation
 
