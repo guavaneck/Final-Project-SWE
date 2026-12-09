@@ -217,6 +217,8 @@ Any other `sort` or `t` returns `400`. Send the same `sort` and `t` with each `c
 
 - `GET /api/communities` lists public communities with their member counts as `_count.memberships`. When a token is sent, each community also has `viewerJoined` (`true` if the current user is a member); anonymous requests get `false`.
 - `POST /api/communities` authenticated accepts `slug`, `name`, and optional `description`. The creator joins automatically and becomes its first moderator.
+- `GET /api/communities/slug-available?slug=` says whether a name is free for a new community: `{ slug, available }`, plus `reason` (`invalid` or `taken`) and `error` when it isn't. Names are compared in any letter case. The create form uses it to check the name as it's typed.
+- In the app, a community's page is `/c/<slug>` (for example `/c/picotest`). Old `/communities/<id>` links still open and switch to the `/c/` address.
 - `PUT /api/communities/:communityId/membership` authenticated joins a community. Private communities and banned users get `403`.
 - `DELETE /api/communities/:communityId/membership` (authenticated) leaves a community. Moderators can leave and keep their moderator role.
 
@@ -239,7 +241,7 @@ The change applies on the user's next request; they don't need to log in again.
 
 Each community has one or more moderators. Its creator is the first. There is one moderator level: any moderator can do everything below, including adding and removing other moderators, but a community can't lose its last moderator. Moderator-only endpoints return `403` to everyone else.
 
-- `GET /api/communities/:communityId` returns the community, its `moderators`, and `viewer: { isModerator, isBanned }` for the logged-in user (both `false` when logged out).
+- `GET /api/communities/:communityId` (`:communityId` can also be the slug, in any letter case) returns the community, its `moderators`, and `viewer: { isModerator, isBanned }` for the logged-in user (both `false` when logged out).
 - `PATCH /api/communities/:communityId` (moderators) accepts any of `name`, `description`, and `visibility` (`public` or `private`). `null` or `""` clears `description`. The slug can't change.
 - `PUT /api/communities/:communityId/logo` and `PUT /api/communities/:communityId/banner` (moderators) take a `mediaId`: an image (JPEG, PNG, GIF, or WebP) the moderator uploaded with `POST /api/media` and completed, and not on a post. The replaced image is deleted. `DELETE` on the same paths removes the image. Community responses include `logo` and `banner` (an image with a temporary `url`, or `null` for the default look).
 - `DELETE /api/communities/:communityId/appearance` (admins only) resets a community to the default look by deleting its logo and banner, for example when they break the rules. In the app, moderators use **Edit community** on the community page, and admins see **Reset to default** there when a community has custom images.

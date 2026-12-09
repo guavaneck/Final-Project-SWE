@@ -11,6 +11,8 @@ const router = Router();
 
 router.get("/", optionalAuth, communities.listCommunities);
 router.post("/", requireAuth, communities.createCommunity);
+// Before /:communityId, which would otherwise match "slug-available".
+router.get("/slug-available", communities.checkSlugAvailable);
 router.get("/:communityId", optionalAuth, communities.getCommunity);
 router.patch("/:communityId", requireAuth, requireModerator, communities.updateCommunity);
 router.get("/:communityId/posts", optionalAuth, posts.communityFeed);

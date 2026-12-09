@@ -45,7 +45,7 @@ function updatePopularCommunities(visible) {
     );
     const entries = ranked.map((community) => {
         const count = community.members;
-        return `<li><a class="navitem" href="/communities/${esc(encodeURIComponent(community.id))}">
+        return `<li><a class="navitem" href="/c/${esc(encodeURIComponent(community.name))}">
           <img class="community-icon" src="${esc(communityIcon(community))}" alt="">
           <span><strong>c/${esc(community.name)}</strong>
             <small class="meta">${count.toLocaleString()} ${count === 1 ? 'member' : 'members'}</small></span>
@@ -88,7 +88,7 @@ function updateShell(loggedIn) {
     }
     $('communities').innerHTML = loggedIn ? [...state.communities]
         .sort((a, b) => Number(b.joined) - Number(a.joined))
-        .map((c) => `<a class="navitem" href="/communities/${esc(encodeURIComponent(c.id))}">
+        .map((c) => `<a class="navitem" href="/c/${esc(encodeURIComponent(c.name))}">
             <img class="community-icon" src="${esc(communityIcon(c))}" alt=""><span>c/${esc(c.name)}</span>
         </a>`).join('') : '';
     for (const link of document.querySelectorAll('.forum-nav a, .account-panel a, .forum-aside a')) {

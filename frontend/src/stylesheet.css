@@ -191,6 +191,11 @@ textarea { min-height: 77px; resize: vertical; }
 input[type="date"] { max-width: 220px; color-scheme: dark; }
 
 /* A checkbox with its label beside it, e.g. in Settings. */
+/* A live message under a form field, e.g. whether a community name is free. */
+.field-status { min-height: 1.4em; margin-top: 4px; }
+.field-status.error { color: var(--danger); }
+.field-status.ok { color: var(--upvote); }
+
 label.check { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: 0.85rem; color: var(--text); cursor: pointer; }
 label.check input { margin: 0; width: 16px; height: 16px; accent-color: var(--accent); }
 label.check:has(input:disabled) { cursor: not-allowed; opacity: 0.6; }

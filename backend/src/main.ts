@@ -40,7 +40,7 @@ app.get("/analytics/posts/:postId", (_req, res) => {
 app.get("/posts/:postId", (_req, res) => {
   res.sendFile(path.join(frontendDir, "index.html"));
 });
-app.get(["/popular", "/profile", "/settings", "/search", "/communities/:communityId", "/u/:username", "/u/:username/followers", "/u/:username/following"], (_req, res) => {
+app.get(["/popular", "/profile", "/settings", "/search", "/communities/:communityId", "/c/:slug", "/u/:username", "/u/:username/followers", "/u/:username/following"], (_req, res) => {
   res.sendFile(path.join(frontendDir, "index.html"));
 });
 
