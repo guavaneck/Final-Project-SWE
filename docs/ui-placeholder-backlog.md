@@ -20,8 +20,9 @@ Replace temporary visuals and prototype screens with real user data and working 
 
 ## 3. PICO-8 games
 
-- [ ] Replace the hard-coded test cartridge and prototype copy on the **PICO-8 games** page with real game posts. Let creators publish supported cartridge links through the existing post composer and show each post's actual title, author, and community.
-- [ ] Give the player explicit states for play, an unavailable cartridge, and an empty games page. Keep the test cartridge in demo data if it is useful for development.
+- [x] Replace the hard-coded test cartridge and prototype copy on the **PICO-8 games** page with real game posts. Creators can publish a Lexaloffle BBS link or upload a PICO-8 web export in the post composer.
+- [x] Show an empty games page and load a game only when the reader presses Play.
+- [ ] Show an unavailable state when a linked BBS cartridge has been removed.
 
 **Done when** a newly published cartridge appears in the games feed and can be opened and played without a code change or a hard-coded URL.
 

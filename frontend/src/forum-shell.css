@@ -217,6 +217,9 @@ html { scrollbar-gutter: stable; }
   margin-inline: auto;
   padding-inline: var(--page-gap);
 }
+.forum-workspace:has(> .forum-aside[hidden]):has(> .forum-content > :is(.pico8-page, .pico8-post)) {
+  grid-template: "content" / minmax(0, 1fr);
+}
 .forum-nav, .forum-aside {
   position: sticky;
   top: var(--bar-height);

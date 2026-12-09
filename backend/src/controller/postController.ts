@@ -7,10 +7,26 @@ import * as db from "../db/index.js";
 import type { UserRole } from "../db/index.js";
 import * as postService from "../services/postService.js";
 import * as mediaService from "../services/mediaService.js";
+import { centerPico8Export, checkPico8Widget, gameFileType, pico8WidgetUrl, readGameFiles } from "../services/pico8Service.js";
 import { authenticatedUser } from "../middleware/auth.js";
 import { findUser } from "./userController.js";
 
-const POST_TYPES = ["text", "link", "media"] as const;
+const POST_TYPES = ["text", "link", "media", "pico8"] as const;
+const PICO8_LINK_ERROR = "Enter a Lexaloffle BBS post or widget URL with a cartridge pid.";
+
+// Sends an error and returns true unless the cart's widget can be played inline here.
+async function rejectNonEmbeddableCart(res: Response, widgetUrl: string): Promise<boolean> {
+  const inline = await checkPico8Widget(widgetUrl);
+  if (inline) return false;
+  if (inline === null) {
+    res.status(502).json({ error: "Couldn't reach Lexaloffle to check that cart. Try again in a moment." });
+  } else {
+    res.status(400).json({
+      error: "That cart can't be played here: Lexaloffle only lets it run on its own site. Choose a cart that plays in embeds, or upload a web export.",
+    });
+  }
+  return true;
+}
 const DEFAULT_PAGE_SIZE = 20;
 const MAX_PAGE_SIZE = 100;
 
@@ -28,7 +44,7 @@ function isNullableString(value: unknown): value is string | null | undefined {
 }
 
 // Reads ?limit=, ?cursor=, ?sort=, and ?t= for feeds. Sends a 400 and returns null if any is invalid.
-function readPage(req: Request, res: Response): (db.FeedOptions & { limit: number }) | null {
+function readPage(req: Request, res: Response, defaultSort: db.FeedSort = "hot"): (db.FeedOptions & { limit: number }) | null {
   const { limit: rawLimit, cursor: rawCursor, sort, t } = req.query;
 
   const limit = rawLimit === undefined ? DEFAULT_PAGE_SIZE : Number(rawLimit);
@@ -37,7 +53,7 @@ function readPage(req: Request, res: Response): (db.FeedOptions & { limit: numbe
     return null;
   }
 
-  const order = postService.parseFeedSort(sort, t);
+  const order = postService.parseFeedSort(sort ?? defaultSort, t);
   if ("error" in order) {
     res.status(400).json({ error: order.error });
     return null;
@@ -155,6 +171,24 @@ export async function createPost(req: Request, res: Response) {
     return res.status(404).json({ error: "Community not found" });
   }
   if (await rejectBanned(res, communityId, authorId)) return;
+  let gameFiles;
+  const rawGameFiles = req.body?.gameFiles;
+  if (postType === "pico8") {
+    if (content.externalUrl !== null && rawGameFiles !== undefined) {
+      return res.status(400).json({ error: "Choose either a BBS link or an uploaded web export." });
+    }
+    if (content.externalUrl !== null) {
+      content.externalUrl = pico8WidgetUrl(content.externalUrl);
+      if (!content.externalUrl) return res.status(400).json({ error: PICO8_LINK_ERROR });
+      if (await rejectNonEmbeddableCart(res, content.externalUrl)) return;
+    } else {
+      const result = readGameFiles(rawGameFiles);
+      if ("error" in result) return res.status(400).json({ error: result.error });
+      gameFiles = result.files;
+    }
+  } else if (rawGameFiles !== undefined) {
+    return res.status(400).json({ error: "Only PICO-8 posts can have game files." });
+  }
   const mediaError = mediaIds.length ? await mediaService.checkAttachable(mediaIds, authorId) : null;
   if (mediaError) {
     return res.status(409).json({ error: mediaError });
@@ -169,6 +203,7 @@ export async function createPost(req: Request, res: Response) {
       body: content.body ?? undefined,
       externalUrl: content.externalUrl ?? undefined,
       mediaIds,
+      gameFiles,
     });
     res.status(201).json(await mediaService.withMediaUrls(post));
   } catch (err) {
@@ -177,6 +212,13 @@ export async function createPost(req: Request, res: Response) {
     }
     throw err;
   }
+}
+
+export function createPico8Upload(req: Request, res: Response) {
+  if (req.body?.postType !== "pico8" || req.body.gameFiles === undefined) {
+    return res.status(400).json({ error: "This endpoint requires a PICO-8 post with game files." });
+  }
+  return createPost(req, res);
 }
 
 //PATCH /api/posts/:postId
@@ -203,6 +245,14 @@ export async function updatePost(req: Request<{ postId: string }>, res: Response
   if (await rejectBanned(res, existing.communityId, authorId)) return;
 
   const changes = { title: title?.trim(), body: patchField(body), externalUrl: patchField(externalUrl) };
+  if (existing.postType === "pico8" && changes.externalUrl !== undefined) {
+    const widget = changes.externalUrl && pico8WidgetUrl(changes.externalUrl);
+    if (!existing.externalUrl || !widget) {
+      return res.status(400).json({ error: existing.externalUrl ? PICO8_LINK_ERROR : "This game uses uploaded files." });
+    }
+    changes.externalUrl = widget;
+    if (widget !== existing.externalUrl && await rejectNonEmbeddableCart(res, widget)) return;
+  }
   const error = postService.validatePostContent(existing.postType, {
     title: changes.title ?? existing.title,
     body: changes.body === undefined ? existing.body : changes.body,
@@ -238,6 +288,31 @@ export async function deletePost(req: Request<{ postId: string }>, res: Response
 
 export async function popularFeed(req: Request, res: Response) {
   res.json(await withDetails(await db.listPopularPosts(), authenticatedUser(req).id));
+}
+
+export async function pico8Feed(req: Request, res: Response) {
+  const page = readPage(req, res, "new");
+  if (!page) return;
+  await sendPage(res, await db.listPico8Posts(page), page.limit, req.auth?.user.id);
+}
+
+export async function getGameFile(req: Request<{ postId: string; name: string }>, res: Response) {
+  const publicId = db.normalizePublicId(req.params.postId);
+  const type = gameFileType(req.params.name);
+  const file = publicId && type ? await db.getPostGameFile(publicId, req.params.name) : null;
+  if (!file || !type) return res.status(404).json({ error: "Game file not found" });
+
+  // The response sandbox also applies when someone opens the HTML directly.
+  res.set({
+    "Content-Security-Policy": "sandbox allow-scripts allow-pointer-lock; default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cache-Control": "no-store",
+  });
+  // WASM is fetched from the player's opaque origin.
+  if (type === "application/wasm") res.set("Access-Control-Allow-Origin", "*");
+  const content = Buffer.from(file.content);
+  res.type(type).send(type.startsWith("text/html") ? centerPico8Export(content.toString("utf8")) : content);
 }
 
 // Posts by the user, by people they follow, and in communities they've joined.

@@ -62,15 +62,15 @@ const userLink = (name, badges) =>
 const authorBadges = (badges, communityId) =>
     ({ admin: badges.admin, modOf: badges.mod ? communityName(communityId) : null });
 
-const communityLink = (id) =>
-    `<a class="tag" href="/communities/${esc(encodeURIComponent(id))}" onclick="event.preventDefault(); go('home',{communityId:${js(id)}})">c/${esc(communityName(id))}</a>`;
+const communityLink = (id, name = communityName(id)) =>
+    `<a class="tag" href="/communities/${esc(encodeURIComponent(id))}" onclick="event.preventDefault(); go('home',{communityId:${js(id)}})">c/${esc(name)}</a>`;
 
 function go(view, extra = {}) {
     closeShellMenus();
     if (state.view === 'gameDev' && view !== 'gameDev') stopGame();
     clearUploads();
     resetFeed();
-    const next = { view, communityId: null, postId: null, username: null, userList: null, replyTo: null, analyticsPostId: null, searchQuery: '', searchSubmitted: false, ...extra };
+    const next = { view, communityId: null, postId: null, postType: null, username: null, userList: null, replyTo: null, analyticsPostId: null, searchQuery: '', searchSubmitted: false, ...extra };
     const path = pathFor(next);
     if (location.pathname + location.search !== path) {
         history.pushState({ inApp: true }, '', path);
@@ -98,7 +98,7 @@ function pathFor(next) {
     if (next.view === 'popular') return '/popular';
     if (next.view === 'profile') return '/profile';
     if (next.view === 'user' && next.username) return `/u/${encodeURIComponent(next.username)}${next.userList ? '/' + next.userList : ''}`;
-    if (next.view === 'newPost') return '/posts/new';
+    if (next.view === 'newPost') return '/posts/new' + (next.postType === 'pico8' ? '?type=pico8' : '');
     if (next.view === 'newCommunity') return '/communities/new';
     if (next.view === 'home') return (next.communityId ? `/communities/${encodeURIComponent(next.communityId)}` : '/') + feedQuery();
     return '/';
@@ -132,7 +132,8 @@ function syncStateFromLocation() {
         return;
     }
     const searchQuery = route.view === 'search' ? (new URLSearchParams(location.search).get('q') ?? '').slice(0, 120).trim() : '';
-    Object.assign(state, route, { replyTo: null, searchQuery, searchSubmitted: false });
+    const postType = route.view === 'newPost' && new URLSearchParams(location.search).get('type') === 'pico8' ? 'pico8' : null;
+    Object.assign(state, route, { replyTo: null, postType, searchQuery, searchSubmitted: false });
     $('q').value = searchQuery;
     if (route.view === 'home') {
         const params = new URLSearchParams(location.search);
@@ -204,9 +205,11 @@ async function render() {
     if (!loggedIn) {
         state.user = null;
         state.shellLoaded = false;
-        shownPage = null;
-        main.innerHTML = state.view === 'gameDev' ? pico8GameDevView() : noticeView() + authView();
-        return;
+        if (state.view !== 'gameDev') {
+            shownPage = null;
+            main.innerHTML = noticeView() + authView();
+            return;
+        }
     }
 
     const page = state.view === 'home' ? feedKey() : [state.view, state.communityId, state.postId, state.username, state.searchQuery].join('|');
@@ -216,7 +219,7 @@ async function render() {
     }
 
     try {
-        if (!state.user || !state.shellLoaded) {
+        if (loggedIn && (!state.user || !state.shellLoaded)) {
             const [user, communities, following] = await Promise.all([
                 state.user || api.getUser(), api.listCommunities(), api.listFollowing()
             ]);
@@ -344,9 +347,11 @@ const feedKey = () => state.view === 'home'
     ? [state.view, state.communityId, state.feedSort, state.feedSort === 'top' ? state.feedRange : ''].join('|')
     : [state.view, state.username, state.userList].join('|');
 const feedOrder = () => ({ sort: state.feedSort, t: state.feedRange });
-const loadFeedPage = (cursor) => state.view === 'user'
-    ? api.listUserPosts(state.username, cursor)
-    : api.listPosts(state.communityId, { ...feedOrder(), cursor });
+function loadFeedPage(cursor) {
+    if (state.view === 'gameDev') return api.listPico8Posts(cursor);
+    if (state.view === 'user') return api.listUserPosts(state.username, cursor);
+    return api.listPosts(state.communityId, { ...feedOrder(), cursor });
+}
 
 function resetFeed() {
     feedObserver?.disconnect();
@@ -355,7 +360,7 @@ function resetFeed() {
     followList = { key: null, users: [], nextCursor: null };
 }
 
-async function feedView() {
+async function feedView(emptyMessage = 'No posts yet.') {
     const key = feedKey();
     const home = state.view === 'home';
     if (feed.key !== key) {
@@ -366,7 +371,7 @@ async function feedView() {
     }
     const empty = home && state.feedSort === 'top' && state.feedRange !== 'all'
         ? 'No posts in this time range.'
-        : 'No posts yet.';
+        : emptyMessage;
     const list = feed.posts.map((p) => postCard(p)).join('') || `<div class="empty">${empty}</div>`;
     return (home ? feedHeadingView() : '') + `<div id="feedPosts">${list}</div><div id="feedMore">${feedMoreView()}</div>`;
 }
@@ -465,18 +470,20 @@ function postCard(p, full = false) {
     const open = `go('post',{postId:${js(p.id)}})`;
     const comments = p.comments ? `${countComments(p.comments)} comments` : 'Comments';
     const body = full ? p.body : p.body.slice(0, 200);
-    const link = p.externalUrl
+    const game = p.postType === 'pico8';
+    const link = p.externalUrl && !game
     ? `<div><a href="${esc(p.externalUrl)}" target="_blank" rel="noopener noreferrer">${esc(p.externalUrl)}</a></div>` : '';
     return `
-    <div class="card post">
-    <div class="votes" data-post-vote="${esc(p.id)}" data-vote="${p.vote}">${voteButtons(p, `vote(${js(p.id)},`)}</div>
-    <div>
+    <div class="card post${game ? ' pico8-post' : ''}">
+    <div class="votes" data-post-vote="${esc(p.id)}" data-vote="${p.vote}">${state.user ? voteButtons(p, `vote(${js(p.id)},`) : `<b>${p.score}</b>`}</div>
+    <div class="post-content">
     <div class="meta">
-    ${communityLink(p.communityId)}
+    ${communityLink(p.communityId, p.communitySlug)}
     ${userLink(p.author, authorBadges(p.authorBadges, p.communityId))} ${followButton(p.authorId)}· ${timeAgo(p.created)}
     </div>
     <h2 onclick="${open}">${esc(p.title)}</h2>
     ${link}
+    ${game ? pico8PlayerView(p) : ''}
     ${mediaView(p.media)}
     <div>${esc(body)}</div>
     <div class="meta">
@@ -824,7 +831,6 @@ async function removeComment(id, mine = true) {
     } catch (err) { fail(err); }
 }
 
-// Crreating the post
 function newPostView() {
     if (!state.communities.length) return `
     <div class="card">
@@ -834,6 +840,7 @@ function newPostView() {
     </div>`;
     const options = state.communities
     .map((c) => `<option value="${esc(c.id)}"${c.id === state.communityId ? ' selected' : ''}>c/${esc(c.name)}</option>`).join('');
+    const game = state.postType === 'pico8';
     return `
     <div class="card">
     <h2 class="flush">Create post</h2>
@@ -844,6 +851,7 @@ function newPostView() {
     <option value="text">Text</option>
     <option value="link">Link</option>
     <option value="media">Image / Video</option>
+    <option value="pico8"${game ? ' selected' : ''}>PICO-8 game</option>
     </select>
     <label for="postTitle">Title</label>
     <input type="text" id="postTitle">
@@ -857,11 +865,27 @@ function newPostView() {
     <p class="meta">JPEG, PNG, GIF, or WebP up to 20 MB. MP4, WebM, or MOV up to 500 MB.</p>
     <div id="uploadList"></div>
     </div>
-    <label for="postBody" id="postBodyLabel">Body</label>
+    <div id="postGameField"${game ? '' : ' hidden'}>
+    <label for="postGameSource">Game source</label>
+    <select id="postGameSource" onchange="setGameSource(this.value)">
+      <option value="upload">Upload web export</option>
+      <option value="bbs">Lexaloffle BBS link</option>
+    </select>
+    <div id="postGameFilesField">
+      <label for="postGameFiles">PICO-8 web export files</label>
+      <input type="file" id="postGameFiles" multiple accept=".html,.js,.wasm" aria-describedby="postGameFilesHelp">
+      <p id="postGameFilesHelp" class="meta">Run <code>EXPORT MYGAME.HTML</code> in PICO-8. Select the exported HTML and JavaScript together, including any WASM files. Maximum 8 MB total.</p>
+    </div>
+    <div id="postGameLinkField" hidden>
+      <label for="postGameLink">Lexaloffle BBS post or widget URL</label>
+      <input type="url" id="postGameLink" placeholder="https://www.lexaloffle.com/bbs/?pid=…">
+    </div>
+    </div>
+    <label for="postBody" id="postBodyLabel">Body${game ? ' (optional)' : ''}</label>
     <textarea id="postBody"></textarea>
     <div id="postError" class="error top-gap" hidden></div>
     <div class="row top-gap">
-    <button class="primary" onclick="submitPost()">Publish</button>
+    <button id="publishPost" class="primary" onclick="submitPost()">Publish</button>
     <button onclick="go('home')">Cancel</button>
     </div>
     </div>`;
@@ -870,7 +894,22 @@ function newPostView() {
 function setPostType(type) {
     $('postUrlField').hidden = type !== 'link';
     $('postMediaField').hidden = type !== 'media';
+    $('postGameField').hidden = type !== 'pico8';
     $('postBodyLabel').textContent = type === 'text' ? 'Body' : 'Body (optional)';
+}
+
+function setGameSource(source) {
+    $('postGameFilesField').hidden = source !== 'upload';
+    $('postGameLinkField').hidden = source !== 'bbs';
+}
+
+function encodeGameFile(file) {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve({ name: file.name, data: reader.result.split(',')[1] });
+        reader.onerror = () => reject(new Error(`Could not read ${file.name}.`));
+        reader.readAsDataURL(file);
+    });
 }
 
 // Shows a problem with the post form without re-rendering it, so what's been typed and uploaded stays.
@@ -881,31 +920,54 @@ function postFormError(message) {
 }
 
 async function submitPost() {
+    const publish = $('publishPost');
+    if (publish.disabled) return;
     const title = $('postTitle').value.trim();
     if (!title) return postFormError('Title required');
     const postType = $('postType').value;
+    const communityId = $('postCommunity').value;
+    const body = $('postBody').value;
+    let externalUrl = postType === 'link' ? $('postUrl').value.trim() : undefined;
     let mediaIds;
+    let files;
     if (postType === 'media') {
         if (uploads.some((u) => u.status === 'uploading')) return postFormError('Wait for your uploads to finish.');
         mediaIds = uploads.filter((u) => u.status === 'ready').map((u) => u.media.id);
         if (!mediaIds.length) return postFormError('Add at least one image or video.');
     }
+    if (postType === 'pico8') {
+        if ($('postGameSource').value === 'bbs') {
+            externalUrl = $('postGameLink').value.trim();
+            if (!externalUrl) return postFormError('Enter a Lexaloffle BBS post or widget URL.');
+        } else {
+            files = [...$('postGameFiles').files];
+            if (files.filter((f) => /\.html$/i.test(f.name)).length !== 1 || !files.some((f) => /\.js$/i.test(f.name))) {
+                return postFormError('Select one exported HTML file and its JavaScript file.');
+            }
+            if (files.length > 8 || files.reduce((total, file) => total + file.size, 0) > 8 * 1024 * 1024) {
+                return postFormError('Select up to 8 game files, 8 MB or less in total.');
+            }
+        }
+    }
     postFormError(null);
+    publish.disabled = true;
+    publish.textContent = 'Publishing…';
     try {
+        const gameFiles = files ? await Promise.all(files.map(encodeGameFile)) : undefined;
+        if (!publish.isConnected) return;
         const post = await api.createPost({
-            communityId: $('postCommunity').value,
-            postType,
-            title,
-            body: $('postBody').value,
-            externalUrl: postType === 'link' ? $('postUrl').value.trim() : undefined,
-            mediaIds
+            communityId, postType, title, body, externalUrl, mediaIds, gameFiles
         });
+        if (!publish.isConnected) return;
         history.replaceState(history.state, '', `/posts/${encodeURIComponent(post.id)}`);
         window.scrollTo(0, 0);
         go('post', { postId: post.id });
     } catch (err) {
         if (err.status === 401) return fail(err);
-        postFormError(err.message);
+        if (publish.isConnected) postFormError(err.message);
+    } finally {
+        publish.disabled = false;
+        publish.textContent = 'Publish';
     }
 }
 
@@ -1189,56 +1251,55 @@ async function removeAvatar() {
     } catch (err) { fail(err); }
 }
 
-const PICO8_TEST_EMBED = 'https://www.lexaloffle.com/bbs/widget.php?pid=sotunukino-0';
-const PICO8_DOWNLOAD_URL = 'https://www.lexaloffle.com/pico-8.php';
-
-function pico8GameDevView() {
+async function pico8GameDevView() {
+    const games = await feedView('No PICO-8 games have been posted yet.');
     return `
     <section class="pico8-page">
       <header class="pico8-hero">
         <div>
-          <span class="pico8-kicker">PLAYABLE POST PROTOTYPE</span>
-          <h1>PICO-8 games, right in the app.</h1>
-          <p>Games stay paused until someone presses play. Creators export their cartridge with PICO-8, then publish its Lexaloffle embed as a post.</p>
+          <h1>PICO-8 games</h1>
+          <p>Play games from the community or share your own PICO-8 web export.</p>
         </div>
-        <a class="pico8-cta" href="${PICO8_DOWNLOAD_URL}" target="_blank" rel="noopener noreferrer">Get PICO-8 ↗</a>
+        <a class="pico8-cta" href="/posts/new?type=pico8" onclick="event.preventDefault(); go('newPost',{postType:'pico8'})">Post a game</a>
       </header>
-
-      <article class="card pico8-post">
-        <header class="pico8-post-meta">
-          <span class="avatar">P8</span>
-          <div>
-            <strong>PICO-8 test cartridge</strong>
-            <div class="meta">Playable game post · hosted by Lexaloffle</div>
-          </div>
-        </header>
-        <div class="pico8-player-shell">
-          <div class="pico8-embed-wrap">
-            <iframe
-              class="pico8-embed"
-              src="${PICO8_TEST_EMBED}"
-              title="PICO-8 test cartridge"
-              allow="autoplay; fullscreen; gamepad"
-              sandbox="allow-scripts allow-same-origin allow-pointer-lock"
-              referrerpolicy="strict-origin-when-cross-origin"
-              scrolling="no"
-              allowfullscreen></iframe>
-          </div>
-        </div>
-        <footer class="pico8-post-footer">
-          <span>⌨ Click inside the game to capture keyboard controls.</span>
-          <span>Gamepad supported by the embedded player.</span>
-        </footer>
-      </article>
-
-      <section class="card pico8-publish-note">
-        <div>
-          <span class="pico8-kicker">FOR CREATORS</span>
-          <h2>Build in PICO-8. Post here.</h2>
-        </div>
-        <p>The app only needs the exported cartridge's Lexaloffle widget URL. The game engine, editor, and cartridge limits remain PICO-8's responsibility.</p>
-      </section>
+      ${games}
     </section>`;
+}
+
+function pico8PlayerView(post) {
+    const src = post.externalUrl || `/api/posts/${encodeURIComponent(post.id)}/game/index.html`;
+    return `
+    <div class="pico8-player" data-player-src="${esc(src)}" data-player-title="${esc(post.title)}">
+      <div class="row pico8-player-controls">
+        <button type="button" onclick="togglePico8Player(this)" aria-expanded="false">Play game</button>
+        <span class="meta">${post.externalUrl ? 'Lexaloffle BBS' : 'PICO-8 web export'}</span>
+      </div>
+      <div class="pico8-embed-wrap ${post.externalUrl ? 'pico8-embed-bbs' : 'pico8-embed-export'}" hidden></div>
+    </div>`;
+}
+
+function togglePico8Player(button) {
+    const player = button.closest('.pico8-player');
+    const wrap = player.querySelector('.pico8-embed-wrap');
+    const open = wrap.hidden;
+    if (open) {
+        const iframe = document.createElement('iframe');
+        const src = player.dataset.playerSrc;
+        const bbs = /^https:\/\/www\.lexaloffle\.com\/bbs\/widget\.php\?pid=[a-z0-9_-]+$/i.test(src);
+        iframe.className = 'pico8-embed';
+        iframe.title = player.dataset.playerTitle;
+        iframe.setAttribute('sandbox', 'allow-scripts allow-pointer-lock' + (bbs ? ' allow-same-origin' : ''));
+        iframe.allow = 'autoplay *; fullscreen *; gamepad *';
+        iframe.referrerPolicy = 'no-referrer';
+        iframe.scrolling = 'no';
+        iframe.src = src;
+        wrap.append(iframe);
+    } else {
+        wrap.replaceChildren();
+    }
+    wrap.hidden = !open;
+    button.textContent = open ? 'Stop game' : 'Play game';
+    button.setAttribute('aria-expanded', String(open));
 }
 
 // Legacy game workshop code is retained temporarily for draft compatibility, but is no longer mounted or reachable.
