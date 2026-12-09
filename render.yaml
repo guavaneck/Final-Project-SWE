@@ -1,0 +1,63 @@
+# Render Blueprint: one web service (API + frontend) and one Postgres database.
+# Media files live in an S3-compatible bucket outside Render (for example Cloudflare R2).
+# See "Deploying to Render" in README.md for the full walkthrough.
+
+services:
+  - type: web
+    name: share-square
+    runtime: node
+    plan: free
+    branch: main
+    autoDeploy: true
+    buildCommand: npm --prefix backend ci && npm --prefix backend run build
+    # Migrations run before the server starts so each deploy brings the schema up to date.
+    startCommand: npm --prefix backend run db:migrate && npm --prefix backend start
+    healthCheckPath: /
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: share-square-db
+          property: connectionString
+
+      # Object storage (S3-compatible). For Cloudflare R2, both endpoints are
+      # https://<account-id>.r2.cloudflarestorage.com and the region is "auto".
+      - key: S3_ENDPOINT
+        sync: false
+      - key: S3_PUBLIC_ENDPOINT
+        sync: false
+      - key: S3_BUCKET
+        sync: false
+      - key: S3_ACCESS_KEY
+        sync: false
+      - key: S3_SECRET_KEY
+        sync: false
+      - key: S3_REGION
+        value: auto
+
+      # The site's public address, e.g. https://share-square.onrender.com (no trailing slash).
+      - key: APP_URL
+        sync: false
+
+      # Google login and YouTube Analytics (optional). The redirect URIs must use APP_URL's
+      # domain and be registered on the Google Cloud OAuth client.
+      - key: GOOGLE_OAUTH_CLIENT_ID
+        sync: false
+      - key: GOOGLE_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: GOOGLE_OAUTH_REDIRECT_URI
+        sync: false
+      - key: GOOGLE_LOGIN_REDIRECT_URI
+        sync: false
+      # Render generates a random base64-encoded 32-byte key once. Don't change it later:
+      # stored Google tokens can't be decrypted with a different key.
+      - key: YOUTUBE_TOKEN_ENCRYPTION_KEY
+        generateValue: true
+
+databases:
+  - name: share-square-db
+    plan: free
+    databaseName: social_app
+    user: social_app
+    postgresMajorVersion: "16"

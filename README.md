@@ -64,6 +64,56 @@ Run the authentication unit tests (no database required):
 npm --prefix backend run test:auth
 ```
 
+## Deploying to Render
+
+The API server also serves the frontend, so production is one web service plus a PostgreSQL database and an S3-compatible bucket. [`render.yaml`](render.yaml) describes the web service and database for [Render](https://render.com). Media goes to a bucket outside Render; these steps use Cloudflare R2.
+
+1. **Create the bucket.** In Cloudflare, create an R2 bucket and an R2 API token with Object Read & Write access to it. Note the bucket name, access key ID, secret access key, and the S3 endpoint `https://<account-id>.r2.cloudflarestorage.com`.
+
+2. **Allow browser uploads.** Browsers upload straight to the bucket with signed URLs, so the bucket needs a CORS policy (R2 → bucket → Settings → CORS policy). Put in your site's address:
+
+   ```json
+   [
+     {
+       "AllowedOrigins": ["https://share-square.onrender.com"],
+       "AllowedMethods": ["GET", "PUT"],
+       "AllowedHeaders": ["content-type", "content-length"],
+       "MaxAgeSeconds": 3600
+     }
+   ]
+   ```
+
+3. **Create the Blueprint.** In Render, choose **New → Blueprint**, connect this repository, and pick the `main` branch. Render reads `render.yaml` and asks for the values marked `sync: false`:
+
+   | Variable | Value |
+   |---|---|
+   | `S3_ENDPOINT`, `S3_PUBLIC_ENDPOINT` | `https://<account-id>.r2.cloudflarestorage.com` |
+   | `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` | From step 1 |
+   | `APP_URL` | The site's address, such as `https://share-square.onrender.com` |
+   | `GOOGLE_*` | Leave blank to turn off Google login and YouTube, or see below |
+
+   The web service's address is `https://<service-name>.onrender.com`. If Render adds a suffix because the name is taken, update `APP_URL` and the bucket's CORS origin to match.
+
+4. **Deploy.** Every deploy runs `npm --prefix backend ci && npm --prefix backend run build`, then applies migrations with `db:migrate` before starting the server. Pushing to `main` deploys again.
+
+5. **Make an admin.** Sign up on the live site. In Render, open the database's **Connect** menu and copy the **External Database URL**. Then run this from your own checkout (free web services have no Render shell):
+
+   ```sh
+   DATABASE_URL='<external-database-url>?sslmode=require' npm --prefix backend run user:set-role -- <username> admin
+   ```
+
+   A `DATABASE_URL` set on the command line overrides the one in `.env`.
+
+**Google login and YouTube.** Add `https://<your-domain>/api/auth/google/callback` and `https://<your-domain>/api/youtube/callback` as authorized redirect URIs on the Google Cloud OAuth client, and set them as `GOOGLE_LOGIN_REDIRECT_URI` and `GOOGLE_OAUTH_REDIRECT_URI` along with the client ID and secret. Render generates `YOUTUBE_TOKEN_ENCRYPTION_KEY`; don't change it, or connected accounts must reconnect. While the Google consent screen is in testing, only the test users listed there can sign in with Google.
+
+**Free plan limits.**
+
+- The free web service sleeps after about 15 minutes without traffic, so the first visit afterward takes 30 seconds or more.
+- Render's free database expires 30 days after it's created and holds 1 GB. Uploaded PICO-8 games are stored in the database (up to 8 MB each). For a site that needs to last, change the database `plan` in `render.yaml` to a paid one.
+- To use another Postgres host, such as Neon, replace the `DATABASE_URL` entry in `render.yaml` with `sync: false` and paste that host's connection string.
+
+**Custom domain.** Add it under the web service's **Settings → Custom Domains**; Render issues the HTTPS certificate. Then update `APP_URL`, the Google redirect URIs, and the bucket's CORS origin.
+
 ## YouTube Analytics connection
 
 Creator analytics can connect one YouTube channel per site account using Google's server-side OAuth authorization-code flow. The server requests only `yt-analytics.readonly` and `youtube.readonly`; refresh tokens are AES-256-GCM encrypted at rest and are never returned by the API.
