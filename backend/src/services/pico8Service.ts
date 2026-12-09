@@ -17,6 +17,23 @@ export function pico8WidgetUrl(input: string): string | null {
   }
 }
 
+// Lexaloffle decides per cart whether its widget can run inside an embed. When it can't,
+// the widget's play button is only a link out to the BBS, which our sandboxed frame blocks.
+export function widgetPlaysInline(html: string): boolean {
+  return /onclick\s*=\s*["']\s*activate_p8_player\(/i.test(html);
+}
+
+// Fetches the widget and reports whether its cart plays inline, or null if Lexaloffle couldn't be reached.
+export async function checkPico8Widget(widgetUrl: string): Promise<boolean | null> {
+  try {
+    const response = await fetch(widgetUrl, { signal: AbortSignal.timeout(8000), redirect: "error" });
+    if (!response.ok) return response.status === 404 ? false : null;
+    return widgetPlaysInline(await response.text());
+  } catch {
+    return null;
+  }
+}
+
 export function gameFileType(name: string): string | null {
   switch (FILE_NAME.exec(name)?.[1]?.toLowerCase()) {
     case "html": return "text/html; charset=utf-8";

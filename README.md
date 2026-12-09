@@ -192,7 +192,7 @@ npm --prefix backend run test:posts
 
 ## PICO-8 game posts
 
-Open **PICO-8 games → Post a game**, or choose **PICO-8 game** in the post composer. Select a community and either upload a web export or paste a Lexaloffle BBS post or widget URL containing `pid`.
+Open **PICO-8 games → Post a game**, or choose **PICO-8 game** in the post composer. Select a community and either upload a web export or paste a Lexaloffle BBS post or widget URL containing `pid`. Lexaloffle decides per cart whether its widget can play inside an embed; links to carts that only play on the BBS are rejected when posting or editing, so every linked game is playable here.
 
 For uploads, run `EXPORT MYGAME.HTML` in PICO-8 and select the generated HTML and JavaScript files together. If you exported with `-W`, include the generated WASM file. Multi-cartridge games can bundle their extra cartridges in the export. The uploader accepts up to 8 files and 8 MB total, with all files at the same folder level. Raw `.p8` and `.p8.png` cartridges need to be exported first. [PICO-8 export manual](https://www.lexaloffle.com/dl/docs/pico-8_manual.html#Web_Applications_)
 

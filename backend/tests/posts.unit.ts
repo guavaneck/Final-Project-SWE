@@ -81,3 +81,13 @@ test("isUuid accepts only well-formed UUIDs", () => {
   assert.equal(isUuid(42), false);
   assert.equal(isUuid(undefined), false);
 });
+
+test("widgetPlaysInline tells embeddable PICO-8 widgets from link-out ones", async () => {
+  const { widgetPlaysInline } = await import("../src/services/pico8Service.js");
+  const inline = `<img style="cursor:pointer" onClick="activate_p8_player('/play/pico8_0207.js', 'celeste_classic_2-5', '/bbs/cposts/ce/celeste_classic_2-5.p8.png');" src="/gfx/play80.png"/>`;
+  const linkOut = `<a target="cart_home" href="https://www.lexaloffle.com/bbs/?pid=kod8demo"><img src="/gfx/play80.png"/></a>
+    <script>function activate_p8_player(player_url, cart_lid) {}</script>`;
+  assert.equal(widgetPlaysInline(inline), true);
+  assert.equal(widgetPlaysInline(linkOut), false);
+  assert.equal(widgetPlaysInline(""), false);
+});

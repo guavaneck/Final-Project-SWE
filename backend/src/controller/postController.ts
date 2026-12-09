@@ -7,12 +7,26 @@ import * as db from "../db/index.js";
 import type { UserRole } from "../db/index.js";
 import * as postService from "../services/postService.js";
 import * as mediaService from "../services/mediaService.js";
-import { centerPico8Export, gameFileType, pico8WidgetUrl, readGameFiles } from "../services/pico8Service.js";
+import { centerPico8Export, checkPico8Widget, gameFileType, pico8WidgetUrl, readGameFiles } from "../services/pico8Service.js";
 import { authenticatedUser } from "../middleware/auth.js";
 import { findUser } from "./userController.js";
 
 const POST_TYPES = ["text", "link", "media", "pico8"] as const;
 const PICO8_LINK_ERROR = "Enter a Lexaloffle BBS post or widget URL with a cartridge pid.";
+
+// Sends an error and returns true unless the cart's widget can be played inline here.
+async function rejectNonEmbeddableCart(res: Response, widgetUrl: string): Promise<boolean> {
+  const inline = await checkPico8Widget(widgetUrl);
+  if (inline) return false;
+  if (inline === null) {
+    res.status(502).json({ error: "Couldn't reach Lexaloffle to check that cart. Try again in a moment." });
+  } else {
+    res.status(400).json({
+      error: "That cart can't be played here: Lexaloffle only lets it run on its own site. Choose a cart that plays in embeds, or upload a web export.",
+    });
+  }
+  return true;
+}
 const DEFAULT_PAGE_SIZE = 20;
 const MAX_PAGE_SIZE = 100;
 
@@ -166,6 +180,7 @@ export async function createPost(req: Request, res: Response) {
     if (content.externalUrl !== null) {
       content.externalUrl = pico8WidgetUrl(content.externalUrl);
       if (!content.externalUrl) return res.status(400).json({ error: PICO8_LINK_ERROR });
+      if (await rejectNonEmbeddableCart(res, content.externalUrl)) return;
     } else {
       const result = readGameFiles(rawGameFiles);
       if ("error" in result) return res.status(400).json({ error: result.error });
@@ -236,6 +251,7 @@ export async function updatePost(req: Request<{ postId: string }>, res: Response
       return res.status(400).json({ error: existing.externalUrl ? PICO8_LINK_ERROR : "This game uses uploaded files." });
     }
     changes.externalUrl = widget;
+    if (widget !== existing.externalUrl && await rejectNonEmbeddableCart(res, widget)) return;
   }
   const error = postService.validatePostContent(existing.postType, {
     title: changes.title ?? existing.title,
