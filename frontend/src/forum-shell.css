@@ -242,6 +242,7 @@ html { scrollbar-gutter: stable; }
 .navitem[aria-current="page"] { color: var(--accent); background: var(--selected); font-weight: 700; }
 .nav-plus { flex: none; width: 20px; text-align: center; font-size: 1.17rem; line-height: 1; }
 .navitem img { flex: none; width: 20px; height: 20px; }
+.navitem img.community-icon { border-radius: 50%; object-fit: cover; }
 .forum-content, .forum-aside { min-width: 0; padding-top: var(--page-gap); }
 .forum-content { grid-area: content; padding-bottom: var(--page-gap); }
 .forum-aside { grid-area: rail; }
@@ -267,6 +268,19 @@ html { scrollbar-gutter: stable; }
     radial-gradient(ellipse at 85% 0%, #858af250, transparent 55%),
     linear-gradient(115deg, var(--selected), var(--nav-surface));
   border: 1px solid var(--line);
+}
+.community-banner-art.has-image { overflow: hidden; background: var(--nav-surface); }
+.community-banner-art img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.community-editor { margin: 12px 0 0; }
+.community-editor h3 { margin-top: 0; }
+.community-editor-field {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
 }
 .community-banner-body {
   display: flex;

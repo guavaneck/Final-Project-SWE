@@ -174,6 +174,8 @@ Each community has one or more moderators. Its creator is the first. There is on
 
 - `GET /api/communities/:communityId` returns the community, its `moderators`, and `viewer: { isModerator, isBanned }` for the logged-in user (both `false` when logged out).
 - `PATCH /api/communities/:communityId` (moderators) accepts any of `name`, `description`, and `visibility` (`public` or `private`). `null` or `""` clears `description`. The slug can't change.
+- `PUT /api/communities/:communityId/logo` and `PUT /api/communities/:communityId/banner` (moderators) take a `mediaId`: an image (JPEG, PNG, GIF, or WebP) the moderator uploaded with `POST /api/media` and completed, and not on a post. The replaced image is deleted. `DELETE` on the same paths removes the image. Community responses include `logo` and `banner` (an image with a temporary `url`, or `null` for the default look).
+- `DELETE /api/communities/:communityId/appearance` (admins only) resets a community to the default look by deleting its logo and banner, for example when they break the rules. In the app, moderators use **Edit community** on the community page, and admins see **Reset to default** there when a community has custom images.
 - `GET /api/communities/:communityId/moderators` lists the moderators.
 - `PUT /api/communities/:communityId/moderators/:userId` (moderators) makes a user a moderator. Banned users can't be.
 - `DELETE /api/communities/:communityId/moderators/:userId` (moderators) removes a moderator, including yourself. Removing the last one returns `409`.

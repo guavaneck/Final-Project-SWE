@@ -5,7 +5,7 @@ import { Router } from "express";
 import * as posts from "../controller/postController.js";
 import * as communities from "../controller/communityController.js";
 import { optionalAuth, requireAuth } from "../middleware/auth.js";
-import { requireModerator } from "../middleware/moderation.js";
+import { requireAdmin, requireModerator } from "../middleware/moderation.js";
 
 const router = Router();
 
@@ -14,6 +14,11 @@ router.post("/", requireAuth, communities.createCommunity);
 router.get("/:communityId", optionalAuth, communities.getCommunity);
 router.patch("/:communityId", requireAuth, requireModerator, communities.updateCommunity);
 router.get("/:communityId/posts", optionalAuth, posts.communityFeed);
+router.delete("/:communityId/appearance", requireAuth, requireAdmin, communities.resetCommunityAppearance);
+for (const image of ["logo", "banner"] as const) {
+  router.put(`/:communityId/${image}`, requireAuth, requireModerator, communities.setCommunityImage(image));
+  router.delete(`/:communityId/${image}`, requireAuth, requireModerator, communities.removeCommunityImage(image));
+}
 router.put("/:communityId/membership", requireAuth, communities.joinCommunity);
 router.delete("/:communityId/membership", requireAuth, communities.leaveCommunity);
 

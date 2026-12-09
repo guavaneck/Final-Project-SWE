@@ -45,8 +45,14 @@ export async function failMedia(id: string, ownerId: string): Promise<boolean> {
   return result.count === 1;
 }
 
-// Media nothing points at: not on a post and not anyone's avatar. Only these may be deleted.
-const unused = { postMedia: null, avatarFor: { none: {} } } as const;
+// Media nothing points at: not on a post, not anyone's avatar, and not a community's logo or banner.
+// Only these may be deleted.
+const unused = {
+  postMedia: null,
+  avatarFor: { none: {} },
+  logoFor: { none: {} },
+  bannerFor: { none: {} },
+} as const;
 
 // Uploads that were abandoned: never finished, failed, or finished but never put on a post.
 // Each cutoff is "older than this"; pending and failed uploads are judged by when they started.
@@ -66,7 +72,7 @@ export function findAbandonedMedia(cutoffs: { pending: Date; failed: Date; unatt
   });
 }
 
-// Deletes media rows, skipping any that are still on a post or used as an avatar. Returns how many went.
+// Deletes media rows, skipping any that are still in use (see unused). Returns how many went.
 export async function deleteUnusedMedia(ids: string[]): Promise<number> {
   const result = await prisma.mediaObject.deleteMany({ where: { id: { in: ids }, ...unused } });
   return result.count;

@@ -59,6 +59,11 @@ import {
   setAvatar,
   setUserRole,
   updateProfile,
+  setCommunityImage,
+  resetCommunityImages,
+  getCommunityById,
+  findAbandonedMedia,
+  deleteUnusedMedia,
 } from "../src/db/index.js";
 import type { FeedOptions, PageCursor } from "../src/db/index.js";
 import { findOrCreateGoogleUser, GoogleEmailInUseError } from "../src/services/googleLoginService.js";
@@ -465,6 +470,67 @@ test("profile settings", async () => {
   assert.equal((await getProfile(user.id))?.avatarMedia, null);
 
   await prisma.mediaObject.deleteMany({ where: { ownerId: { in: [user.id, other.id] } } });
+});
+
+test("community logo and banner", async () => {
+  const suffix = `${Date.now()}`;
+  const mod = await createUser({
+    username: `erin_${suffix}`,
+    email: `erin_${suffix}@example.com`,
+    passwordHash: "test-hash",
+    displayName: "Erin",
+  });
+  const other = await createUser({
+    username: `finn_${suffix}`,
+    email: `finn_${suffix}@example.com`,
+    passwordHash: "test-hash",
+    displayName: "Finn",
+  });
+  createdUserIds.push(mod.id, other.id);
+  const community = await createCommunity({ creatorId: mod.id, slug: `brand_${suffix}`.slice(0, 32), name: "Brand" });
+  createdCommunityIds.push(community.id);
+
+  const types = ["image/png"];
+  const upload = async (ownerId: string) => {
+    const media = await createPendingMedia({ ownerId, bucket: "test", objectKey: `test/${ownerId}/${Math.random()}`, mimeType: "image/png", sizeBytes: 1 });
+    await completeMedia(media.id, ownerId);
+    return media;
+  };
+
+  // A new image must be the uploader's own finished upload.
+  const logo = await upload(mod.id);
+  const banner = await upload(mod.id);
+  const theirs = await upload(other.id);
+  assert.equal(await setCommunityImage(community.id, "logo", theirs.id, mod.id, types), false, "someone else's upload");
+  assert.deepEqual(await setCommunityImage(community.id, "logo", logo.id, mod.id, types), { previous: null });
+  assert.deepEqual(await setCommunityImage(community.id, "banner", banner.id, mod.id, types), { previous: null });
+  let stored = await getCommunityById(community.id);
+  assert.equal(stored?.logoMedia?.id, logo.id);
+  assert.equal(stored?.bannerMedia?.id, banner.id);
+
+  // Images in use are never cleaned up as abandoned uploads, or deleted.
+  const farFuture = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000);
+  const abandoned = await findAbandonedMedia({ pending: farFuture, failed: farFuture, unattached: farFuture }, 10_000);
+  const abandonedIds = new Set(abandoned.map((media) => media.id));
+  assert.equal(abandonedIds.has(logo.id), false, "logo isn't abandoned");
+  assert.equal(abandonedIds.has(banner.id), false, "banner isn't abandoned");
+  assert.equal(await deleteUnusedMedia([logo.id, banner.id]), 0);
+
+  // Replacing an image hands back the old one so it can be deleted.
+  const newLogo = await upload(mod.id);
+  assert.deepEqual(await setCommunityImage(community.id, "logo", newLogo.id, mod.id, types), {
+    previous: { id: logo.id, objectKey: logo.objectKey },
+  });
+
+  // Resetting clears both and hands them back.
+  const removed = await resetCommunityImages(community.id);
+  assert.deepEqual(new Set(removed.map((media) => media.id)), new Set([newLogo.id, banner.id]));
+  stored = await getCommunityById(community.id);
+  assert.equal(stored?.logoMedia, null);
+  assert.equal(stored?.bannerMedia, null);
+  assert.deepEqual(await resetCommunityImages(community.id), [], "already at the default look");
+
+  await prisma.mediaObject.deleteMany({ where: { ownerId: { in: [mod.id, other.id] } } });
 });
 
 test("public profiles", async () => {

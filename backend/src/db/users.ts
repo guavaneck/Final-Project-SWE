@@ -39,7 +39,7 @@ export function getUserById(id: string) {
   });
 }
 
-const storedMedia = {
+export const storedMedia = {
   id: true,
   objectKey: true,
   mimeType: true,

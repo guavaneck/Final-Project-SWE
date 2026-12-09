@@ -33,6 +33,9 @@ document.addEventListener('keydown', (event) => {
     closeShellMenus();
 });
 
+// A community's logo, or the generic icon when it hasn't set one.
+const communityIcon = (community) => community.logoUrl || '/frontend/src/community-avatar.svg';
+
 function updatePopularCommunities(visible) {
     $('popularCommunities').hidden = !visible;
     if (!visible) return;
@@ -43,7 +46,7 @@ function updatePopularCommunities(visible) {
     const entries = ranked.map((community) => {
         const count = community.members;
         return `<li><a class="navitem" href="/communities/${esc(encodeURIComponent(community.id))}">
-          <img src="/frontend/src/community-avatar.svg" alt="">
+          <img class="community-icon" src="${esc(communityIcon(community))}" alt="">
           <span><strong>c/${esc(community.name)}</strong>
             <small class="meta">${count.toLocaleString()} ${count === 1 ? 'member' : 'members'}</small></span>
         </a></li>`;
@@ -86,7 +89,7 @@ function updateShell(loggedIn) {
     $('communities').innerHTML = loggedIn ? [...state.communities]
         .sort((a, b) => Number(b.joined) - Number(a.joined))
         .map((c) => `<a class="navitem" href="/communities/${esc(encodeURIComponent(c.id))}">
-            <img src="/frontend/src/community-avatar.svg" alt=""><span>c/${esc(c.name)}</span>
+            <img class="community-icon" src="${esc(communityIcon(c))}" alt=""><span>c/${esc(c.name)}</span>
         </a>`).join('') : '';
     for (const link of document.querySelectorAll('.forum-nav a, .account-panel a, .forum-aside a')) {
         if (link.pathname === location.pathname) link.setAttribute('aria-current', 'page');

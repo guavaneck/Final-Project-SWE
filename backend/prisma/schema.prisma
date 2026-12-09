@@ -198,9 +198,13 @@ model Community {
   name        String                @db.VarChar(100)
   description String?               @db.VarChar(1000)
   visibility  Visibility            @default(public)
+  logoMediaId   String?             @map("logo_media_id") @db.Uuid
+  bannerMediaId String?             @map("banner_media_id") @db.Uuid
   createdAt   DateTime              @default(now()) @map("created_at") @db.Timestamptz
   updatedAt   DateTime              @default(now()) @map("updated_at") @db.Timestamptz
   creator     User                  @relation(fields: [creatorId], references: [id])
+  logoMedia   MediaObject?          @relation("CommunityLogo", fields: [logoMediaId], references: [id], onDelete: SetNull)
+  bannerMedia MediaObject?          @relation("CommunityBanner", fields: [bannerMediaId], references: [id], onDelete: SetNull)
   memberships CommunityMembership[]
   moderators  CommunityModerator[]
   bans        CommunityBan[]
@@ -418,6 +422,8 @@ model MediaObject {
   completedAt     DateTime?    @map("completed_at") @db.Timestamptz
   owner           User         @relation("MediaOwner", fields: [ownerId], references: [id])
   avatarFor       User[]       @relation("UserAvatar")
+  logoFor         Community[]  @relation("CommunityLogo")
+  bannerFor       Community[]  @relation("CommunityBanner")
   postMedia       PostMedia?
 
   @@unique([bucket, objectKey])
