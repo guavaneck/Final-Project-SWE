@@ -23,17 +23,32 @@ export async function findUser(req: Request<{ username: string }>, res: Response
   return user;
 }
 
+// Sends a 403 and returns false unless the viewer may see this user's posts, followers, and details.
+export async function checkCanViewProfile(req: Request, res: Response, user: { id: string; isPrivate: boolean }) {
+  if (await db.canViewProfile(req.auth?.user.id, user)) return true;
+  res.status(403).json({ error: "This account is private", locked: true });
+  return false;
+}
+
 //GET /api/users/:username
+// A private account shows only its name and avatar (locked: true) unless the viewer is a mutual connection.
+// viewer says how the logged-in user is connected to this one.
 export async function getPublicProfile(req: Request<{ username: string }>, res: Response) {
   const username = userService.normalizeUsername(req.params.username);
   const user = userService.USERNAME.test(username) ? await db.getPublicProfile(username) : null;
   if (!user) return res.status(404).json({ error: "User not found" });
-  res.json({ user: await userService.profileView(user) });
+  const viewerId = req.auth?.user.id;
+  const [canView, relationship] = await Promise.all([
+    db.canViewProfile(viewerId, user),
+    viewerId && viewerId !== user.id ? db.getRelationship(viewerId, user.id) : null,
+  ]);
+  const shown = canView ? { ...user, locked: false } : userService.lockedProfile(user);
+  res.json({ user: await userService.profileView(shown), viewer: relationship });
 }
 
 async function sendFollows(req: Request<{ username: string }>, res: Response, list: typeof db.listFollowers) {
   const user = await findUser(req, res);
-  if (!user) return;
+  if (!user || !(await checkCanViewProfile(req, res, user))) return;
   const { cursor } = req.query;
   if (cursor !== undefined && (typeof cursor !== "string" || !userService.USERNAME.test(cursor))) {
     return res.status(400).json({ error: "cursor is invalid" });
@@ -102,19 +117,23 @@ export async function updateMe(req: Request, res: Response) {
 
 //PUT /api/users/me/password
 // Takes currentPassword and newPassword. Signs out the user's other sessions; this one stays signed in.
+// Accounts created with Google have no password yet; they set one by sending only newPassword.
 export async function changePassword(req: Request, res: Response) {
   const { currentPassword, newPassword } = req.body ?? {};
-  if (typeof currentPassword !== "string" || !currentPassword) {
-    return res.status(400).json({ error: "currentPassword is required" });
-  }
   if (!userService.validPassword(newPassword)) {
     return res.status(400).json({ error: "newPassword must be 8-128 characters" });
   }
 
   const userId = authenticatedUser(req).id;
   const user = await db.getPasswordHash(userId);
-  if (!user || !(await verifyPassword(currentPassword, user.passwordHash))) {
-    return res.status(403).json({ error: "Current password is incorrect" });
+  if (!user) return res.status(404).json({ error: "User not found" });
+  if (db.hasPassword(user.passwordHash)) {
+    if (typeof currentPassword !== "string" || !currentPassword) {
+      return res.status(400).json({ error: "currentPassword is required" });
+    }
+    if (!(await verifyPassword(currentPassword, user.passwordHash))) {
+      return res.status(403).json({ error: "Current password is incorrect" });
+    }
   }
   await db.changePassword(userId, await hashPassword(newPassword), req.auth!.sessionId);
   res.status(204).end();
@@ -154,18 +173,121 @@ export async function listFollowing(req: Request, res: Response) {
 }
 
 //PUT /api/users/:userId/follow
+// Follows a public account. For a private one this sends a follow request instead, which its owner approves
+// or declines. Responds with status: "following" or "requested".
 export async function follow(req: Request<{ userId: string }>, res: Response) {
   const me = authenticatedUser(req).id;
   const { userId } = req.params;
   if (!isUuid(userId)) return res.status(400).json({ error: "userId must be a user ID" });
   if (userId === me) return res.status(400).json({ error: "You cannot follow yourself" });
-  if (!(await db.getUserById(userId))) return res.status(404).json({ error: "User not found" });
+  const target = await db.getUserById(userId);
+  if (!target) return res.status(404).json({ error: "User not found" });
 
+  const { following } = await db.getRelationship(me, userId);
+  if (!following && target.isPrivate) {
+    await db.requestFollow(me, userId);
+    return res.json({ status: "requested" });
+  }
   await db.followUser(me, userId);
+  res.json({ status: "following" });
+}
+
+//GET /api/users/me/follow-requests
+// People waiting for the signed-in user to approve their follow request, oldest first.
+export async function listFollowRequests(req: Request, res: Response) {
+  const requests = await db.listFollowRequests(authenticatedUser(req).id);
+  res.json(await Promise.all(requests.map(async ({ requester, createdAt }) => ({
+    user: await userService.profileView(requester),
+    requestedAt: createdAt,
+  }))));
+}
+
+//GET /api/users/me/follow-requests/sent
+// IDs of the accounts the signed-in user has asked to follow and is still waiting on.
+export async function listSentFollowRequests(req: Request, res: Response) {
+  res.json(await db.listSentFollowRequestIds(authenticatedUser(req).id));
+}
+
+//PUT /api/users/me/follow-requests/:userId
+export async function approveFollowRequest(req: Request<{ userId: string }>, res: Response) {
+  const { userId } = req.params;
+  if (!isUuid(userId)) return res.status(400).json({ error: "userId must be a user ID" });
+  if (!(await db.approveFollowRequest(authenticatedUser(req).id, userId))) {
+    return res.status(404).json({ error: "No follow request from that user" });
+  }
   res.status(204).end();
 }
 
+//DELETE /api/users/me/follow-requests/:userId
+export async function declineFollowRequest(req: Request<{ userId: string }>, res: Response) {
+  const { userId } = req.params;
+  if (!isUuid(userId)) return res.status(400).json({ error: "userId must be a user ID" });
+  if (!(await db.declineFollowRequest(authenticatedUser(req).id, userId))) {
+    return res.status(404).json({ error: "No follow request from that user" });
+  }
+  res.status(204).end();
+}
+
+// Sends the signed-in user's settings, or a 404 if their account is gone.
+async function sendSettings(res: Response, userId: string) {
+  const settings = await db.getSettings(userId);
+  if (!settings) return res.status(404).json({ error: "User not found" });
+  res.json(settings);
+}
+
+//GET /api/users/me/settings
+export async function getSettings(req: Request, res: Response) {
+  await sendSettings(res, authenticatedUser(req).id);
+}
+
+//PATCH /api/users/me/settings
+// Accepts any of birthday ("YYYY-MM-DD", or null to clear), isPrivate, and googleSignInEnabled.
+export async function updateSettings(req: Request, res: Response) {
+  const { birthday, isPrivate, googleSignInEnabled } = req.body ?? {};
+  if (birthday === undefined && isPrivate === undefined && googleSignInEnabled === undefined) {
+    return res.status(400).json({ error: "Send at least one of birthday, isPrivate, or googleSignInEnabled" });
+  }
+  if (isPrivate !== undefined && typeof isPrivate !== "boolean") {
+    return res.status(400).json({ error: "isPrivate must be true or false" });
+  }
+  if (googleSignInEnabled !== undefined && typeof googleSignInEnabled !== "boolean") {
+    return res.status(400).json({ error: "googleSignInEnabled must be true or false" });
+  }
+  const changes: { birthday?: Date | null; isPrivate?: boolean; googleSignInEnabled?: boolean } = { isPrivate, googleSignInEnabled };
+  if (birthday !== undefined) {
+    const parsed = userService.parseBirthday(birthday);
+    if ("error" in parsed) return res.status(400).json({ error: parsed.error });
+    changes.birthday = parsed.birthday;
+  }
+
+  const userId = authenticatedUser(req).id;
+  if (googleSignInEnabled === false && !(await userHasPassword(userId))) {
+    return res.status(409).json({ error: "Set a password before turning off Google sign-in, or you won't be able to log in." });
+  }
+  await db.updateSettings(userId, changes);
+  await sendSettings(res, userId);
+}
+
+async function userHasPassword(userId: string) {
+  const user = await db.getPasswordHash(userId);
+  return Boolean(user && db.hasPassword(user.passwordHash));
+}
+
+//DELETE /api/users/me/google
+// Unlinks the user's Google account. Accounts without a password must set one first.
+export async function unlinkGoogle(req: Request, res: Response) {
+  const userId = authenticatedUser(req).id;
+  if (!(await userHasPassword(userId))) {
+    return res.status(409).json({ error: "Set a password before unlinking Google, or you won't be able to log in." });
+  }
+  if (!(await db.unlinkGoogle(userId))) {
+    return res.status(404).json({ error: "No Google account is linked" });
+  }
+  await sendSettings(res, userId);
+}
+
 //DELETE /api/users/:userId/follow
+// Unfollows, or cancels a pending follow request.
 export async function unfollow(req: Request<{ userId: string }>, res: Response) {
   const { userId } = req.params;
   if (!isUuid(userId)) return res.status(400).json({ error: "userId must be a user ID" });

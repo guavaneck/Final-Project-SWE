@@ -8,6 +8,7 @@ const state = {
     feedRange: 'all',
     communities: [],
     following: new Set(),
+    requested: new Set(),   // private accounts the user has asked to follow, still waiting on
     user: null,
     shellLoaded: false,
     authMode: 'login',
@@ -97,6 +98,7 @@ function pathFor(next) {
     if (next.view === 'analytics') return '/analytics';
     if (next.view === 'popular') return '/popular';
     if (next.view === 'profile') return '/profile';
+    if (next.view === 'settings') return '/settings';
     if (next.view === 'user' && next.username) return `/u/${encodeURIComponent(next.username)}${next.userList ? '/' + next.userList : ''}`;
     if (next.view === 'newPost') return '/posts/new' + (next.postType === 'pico8' ? '?type=pico8' : '');
     if (next.view === 'newCommunity') return '/communities/new';
@@ -111,6 +113,7 @@ function stateFromPath(pathname) {
     if (pathname === '/analytics') return { view: 'analytics', communityId: null, postId: null, analyticsPostId: null };
     if (pathname === '/popular') return { view: 'popular', communityId: null, postId: null };
     if (pathname === '/profile') return { view: 'profile', communityId: null, postId: null };
+    if (pathname === '/settings') return { view: 'settings', communityId: null, postId: null };
     if (pathname === '/posts/new') return { view: 'newPost', communityId: null, postId: null };
     if (pathname === '/communities/new') return { view: 'newCommunity', communityId: null, postId: null };
     const post = /^\/posts\/([0-9A-HJKMNP-TV-Z]{12})$/i.exec(pathname);
@@ -141,6 +144,17 @@ function syncStateFromLocation() {
         state.feedSort = pick(FEED_SORTS, params.get('sort'), 'hot');
         state.feedRange = pick(TOP_RANGES, params.get('t'), 'all');
     }
+    if (route.view === 'settings') {
+        // Coming back from linking Google in settings.
+        const outcome = new URLSearchParams(location.search).get('google');
+        if (outcome) {
+            if (outcome === 'linked') state.success = 'Google account linked. You can now sign in with Google.';
+            else state.notice = outcome === 'taken' ? 'That Google account is already linked to a different user.'
+                : outcome === 'already_linked' ? 'A different Google account is already linked. Unlink it first.'
+                : 'Google could not be linked. Try again.';
+            history.replaceState({}, '', pathFor(route));
+        }
+    }
     if (route.view === 'analytics') {
         const outcome = new URLSearchParams(location.search).get('youtube');
         if (outcome) {
@@ -158,8 +172,11 @@ async function finishGoogleLogin() {
     if (!code) return;
     history.replaceState({}, '', location.pathname);
     if (code === 'failed') {
-        state.notice = params.get('reason') === 'email_in_use'
+        const reason = params.get('reason');
+        state.notice = reason === 'email_in_use'
             ? 'An account with this email already exists. Log in with your username and password instead.'
+            : reason === 'google_disabled'
+            ? 'Google sign-in is turned off for this account. Log in with your username and password.'
             : 'Google sign-in could not be completed. Try again.';
         return;
     }
@@ -220,11 +237,11 @@ async function render() {
 
     try {
         if (loggedIn && (!state.user || !state.shellLoaded)) {
-            const [user, communities, following] = await Promise.all([
-                state.user || api.getUser(), api.listCommunities(), api.listFollowing()
+            const [user, communities, following, requested] = await Promise.all([
+                state.user || api.getUser(), api.listCommunities(), api.listFollowing(), api.listSentFollowRequests()
             ]);
             if (current !== renderCount) return;
-            Object.assign(state, {user, communities, following, shellLoaded: true});
+            Object.assign(state, {user, communities, following, requested, shellLoaded: true});
             updateShell(true);
         }
         const html = await pageView(state.user);
@@ -253,6 +270,7 @@ async function pageView(user) {
         case 'newPost':      return newPostView();
         case 'newCommunity': return newCommunityView();
         case 'profile':      return profileView(user);
+        case 'settings':     return settingsView();
         case 'user':         return userView(user);
         case 'analytics':    return analyticsView();
         case 'gameDev':      return pico8GameDevView();
@@ -334,6 +352,7 @@ async function logout() {
     state.user = null;
     state.communities = [];
     state.following = new Set();
+    state.requested = new Set();
     go('home');
 }
 // Feed Area
@@ -611,20 +630,29 @@ function voteButtons(item, call) {
     <button class="down ${item.vote === -1 ? 'on' : ''}" onclick="${call}${item.vote === -1 ? 0 : -1})" aria-label="Downvote">▼</button>`;
 }
 
-function followButton(authorId) {
+// Follow, Following, or Requested (waiting on a private account to approve). Clicking either of the last two
+// undoes it. large: a full-size button for profiles and user lists; otherwise a compact one for bylines.
+function followButton(authorId, { large = false } = {}) {
     if (!authorId || !state.user || authorId === state.user.id) return '';
     const on = state.following.has(authorId);
-    return `· <button class="link follow ${on ? 'on' : ''}" onclick="toggleFollow(${js(authorId)})">${on ? 'Following' : 'Follow'}</button> `;
+    const requested = !on && state.requested.has(authorId);
+    const label = on ? 'Following' : requested ? 'Requested' : 'Follow';
+    const title = requested ? ' title="Waiting for approval. Click to cancel the request." aria-label="Requested. Click to cancel."' : '';
+    const classes = ['follow', large ? 'follow-lg' : 'follow-sm', on || requested ? 'on' : large ? 'primary' : ''].join(' ');
+    const button = `<button type="button" class="${classes}"${title} onclick="toggleFollow(${js(authorId)})">${label}</button>`;
+    return large ? button : `· ${button} `;
 }
 
 async function toggleFollow(userId) {
     try {
-        if (state.following.has(userId)) {
+        if (state.following.has(userId) || state.requested.has(userId)) {
             await api.unfollowUser(userId);
             state.following.delete(userId);
+            state.requested.delete(userId);
         } else {
-            await api.followUser(userId);
-            state.following.add(userId);
+            const status = await api.followUser(userId);
+            (status === 'requested' ? state.requested : state.following).add(userId);
+            if (status === 'requested') state.success = 'Follow request sent.';
         }
         render();
     } catch (err) { fail(err); }
@@ -1202,11 +1230,46 @@ function avatarView(u, size = '') {
         : `<span class="avatar ${size}">${esc(u.name[0] || '?').toUpperCase()}</span>`;
 }
 
+const LOCK_ICON = `<svg class="lock-icon" role="img" aria-label="Private account" viewBox="0 0 16 16" width="16" height="16">
+    <title>Private account</title>
+    <path fill="currentColor" d="M8 1a3.5 3.5 0 0 0-3.5 3.5V6H4a1.5 1.5 0 0 0-1.5 1.5v6A1.5 1.5 0 0 0 4 15h8a1.5 1.5 0 0 0 1.5-1.5v-6A1.5 1.5 0 0 0 12 6h-.5V4.5A3.5 3.5 0 0 0 8 1Zm2 5H6V4.5a2 2 0 1 1 4 0V6Z"/>
+  </svg>`;
+
+// A private account the viewer can't see into: just who it is, and how to request access.
+function lockedUserView(u) {
+    const requested = state.requested.has(u.id);
+    const hint = requested
+        ? 'Your follow request is waiting for approval.'
+        : `Follow u/${esc(u.name)} to send a request. Once you follow each other, you can see their posts and profile.`;
+    return `
+    <div class="card private-profile">
+    <div class="row">
+    ${avatarView(u, 'lg')}
+    <div>
+    <h2 class="flush">u/${esc(u.name)} ${LOCK_ICON}${userBadges({ admin: u.isAdmin })}</h2>
+    <div class="meta">${esc(u.displayName)}</div>
+    </div>
+    <span class="spacer"></span>
+    ${followButton(u.id, { large: true })}
+    </div>
+    </div>
+    <div class="card private-notice">
+    <div class="private-notice-icon" aria-hidden="true">${LOCK_ICON}</div>
+    <h3 class="flush">This account is private</h3>
+    <p class="meta">Only people who follow each other with u/${esc(u.name)} can see their posts, followers, and profile details.</p>
+    <p class="meta">${hint}</p>
+    </div>`;
+}
+
 async function userView(viewer) {
-    const [u, content] = await Promise.all([
-        api.getPublicUser(state.username),
-        state.userList ? followListView() : feedView()
-    ]);
+    const u = await api.getPublicUser(state.username);
+    if (u.viewer) {
+        // Keep the follow button in step with what the server says, e.g. after a request was approved.
+        if (u.viewer.following) state.following.add(u.id); else state.following.delete(u.id);
+        if (u.viewer.requested) state.requested.add(u.id); else state.requested.delete(u.id);
+    }
+    if (u.locked) return lockedUserView(u);
+    const content = state.userList ? await followListView() : await feedView();
     const joined = u.joined
         ? ` · Joined ${new Date(u.joined).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}` : '';
     const tab = (list, label) =>
@@ -1216,12 +1279,14 @@ async function userView(viewer) {
     <div class="row">
     ${avatarView(u, 'lg')}
     <div>
-    <h2 class="flush">u/${esc(u.name)}${userBadges({ admin: u.isAdmin })}</h2>
-    <div class="meta">${esc(u.displayName)}${joined} ${followButton(u.id)}</div>
+    <h2 class="flush">u/${esc(u.name)}${u.isPrivate ? ` ${LOCK_ICON}` : ''}${userBadges({ admin: u.isAdmin })}</h2>
+    <div class="meta">${esc(u.displayName)}${joined}</div>
     </div>
+    <span class="spacer"></span>
+    ${followButton(u.id, { large: true })}
     </div>
     ${u.bio ? `<p>${esc(u.bio)}</p>` : ''}
-    ${u.id === viewer.id ? `<div class="row top-gap"><button onclick="go('profile')">Edit profile</button></div>` : ''}
+    ${u.id === viewer.id ? `<div class="row top-gap"><button onclick="go('profile')">Edit profile</button>${u.isPrivate ? '<span class="meta">Your account is private. Only mutual followers see your posts.</span>' : ''}</div>` : ''}
     </div>
     <div class="row feed-sort" role="group" aria-label="Profile sections">
     ${tab(null, 'Posts')}
@@ -1240,7 +1305,7 @@ async function followListView() {
         followList = { key, ...page };
     }
     const rows = followList.users.map((u) =>
-        `<li class="row">${avatarView(u)}<div>${userLink(u.name, { admin: u.isAdmin })}<div class="meta">${esc(u.displayName)} ${followButton(u.id)}</div></div></li>`).join('');
+        `<li class="row">${avatarView(u)}<div>${userLink(u.name, { admin: u.isAdmin })}<div class="meta">${esc(u.displayName)}</div></div><span class="spacer"></span>${followButton(u.id, { large: true })}</li>`).join('');
     if (!rows) return `<div class="empty">${state.userList === 'followers' ? 'No followers yet.' : 'Not following anyone yet.'}</div>`;
     const more = followList.nextCursor ? '<button class="load-more" onclick="loadMoreFollows()">Load more</button>' : '';
     return `<div class="card"><ul class="user-list">${rows}</ul></div>${more}`;
@@ -1264,7 +1329,7 @@ function profileView(u) {
     <div class="row">
     ${avatarView(u, 'lg')}
     <div>
-    <h2 class="flush">u/${esc(u.name)}${userBadges({ admin: u.isAdmin })}</h2>
+    <h2 class="flush">u/${esc(u.name)}${u.isPrivate ? ` ${LOCK_ICON}` : ''}${userBadges({ admin: u.isAdmin })}</h2>
     <div class="meta">${esc(u.displayName)} · ${esc(u.email)}${joined}</div>
     </div>
     <span class="spacer"></span>
@@ -1292,19 +1357,138 @@ function profileView(u) {
     </div>
     </div>
 
+    <div class="card row">
+    <span class="meta">Password, birthday, privacy, and Google sign-in are in Settings.</span>
+    <span class="spacer"></span>
+    <button onclick="go('settings')">Open settings</button>
+    </div>`;
+}
+
+// Settings
+async function settingsView() {
+    const settings = await api.getSettings();
+    const requests = settings.isPrivate || settings.pendingFollowRequests ? await api.listFollowRequests() : [];
+    const today = new Date().toISOString().slice(0, 10);
+    const { google } = settings;
+
+    const requestRows = requests.map((r) => `
+      <li class="row">${avatarView(r)}<div>${userLink(r.name, { admin: r.isAdmin })}<div class="meta">${esc(r.displayName)}</div></div>
+        <span class="spacer"></span>
+        <button class="primary" onclick="answerFollowRequest(${js(r.id)}, true)">Approve</button>
+        <button onclick="answerFollowRequest(${js(r.id)}, false)">Decline</button>
+      </li>`).join('');
+
+    const googleBody = google.linked
+        ? `<p class="meta">Linked to ${esc(google.email)}.</p>
+          <label class="check">
+            <input type="checkbox" id="settingsGoogleSignIn" ${google.signInEnabled ? 'checked' : ''}
+              ${!settings.hasPassword ? 'disabled' : ''} onchange="saveGoogleSignIn(this)">
+            Allow signing in with Google
+          </label>
+          <div class="row top-gap">
+            <button class="danger" onclick="unlinkGoogle()" ${!settings.hasPassword ? 'disabled' : ''}>Unlink Google</button>
+          </div>
+          ${!settings.hasPassword ? '<p class="meta">Your account was created with Google. Set a password below before turning off or unlinking Google, so you can still log in.</p>' : ''}`
+        : `<p class="meta">Link a Google account to sign in with Google and connect YouTube analytics.</p>
+          <div class="row"><button class="primary" onclick="linkGoogle()">Link Google account</button></div>`;
+
+    return `
+    <h2 class="page-title">Settings</h2>
+
     <div class="card">
-    <h3>Change password</h3>
-    <label for="currentPassword">Current password</label>
-    <input type="password" id="currentPassword" autocomplete="current-password">
+    <h3>Birthday</h3>
+    <p class="meta">Only you can see your birthday.</p>
+    <label for="settingsBirthday">Date of birth</label>
+    <input type="date" id="settingsBirthday" value="${esc(settings.birthday ?? '')}" min="1900-01-01" max="${today}">
+    <div class="row top-gap">
+    <button class="primary" onclick="saveBirthday()">Save birthday</button>
+    ${settings.birthday ? '<button class="link danger" onclick="clearBirthday()">Remove birthday</button>' : ''}
+    </div>
+    </div>
+
+    <div class="card">
+    <h3>Privacy</h3>
+    <label class="check">
+      <input type="checkbox" id="settingsPrivate" ${settings.isPrivate ? 'checked' : ''} onchange="savePrivacy(this)">
+      Private account ${LOCK_ICON}
+    </label>
+    <p class="meta">When your account is private, people must send a request to follow you, and only people who follow each other with you can see your post history, followers, and profile details. People who already follow you stay. Posts you make in communities are still visible there.</p>
+    </div>
+
+    ${settings.isPrivate || requests.length ? `<div class="card">
+    <h3>Follow requests${requests.length ? ` <span class="count-badge">${requests.length}</span>` : ''}</h3>
+    ${requestRows ? `<ul class="user-list">${requestRows}</ul>` : '<p class="meta">No pending requests.</p>'}
+    </div>` : ''}
+
+    <div class="card">
+    <h3>Sign in with Google</h3>
+    ${googleBody}
+    </div>
+
+    <div class="card">
+    <h3>${settings.hasPassword ? 'Change password' : 'Set a password'}</h3>
+    ${settings.hasPassword ? `<label for="currentPassword">Current password</label>
+    <input type="password" id="currentPassword" autocomplete="current-password">` : '<p class="meta">Your account was created with Google. Add a password to also log in with your username or email.</p>'}
     <label for="newPassword">New password</label>
     <input type="password" id="newPassword" autocomplete="new-password" placeholder="At least 8 characters">
     <label for="confirmPassword">Confirm new password</label>
     <input type="password" id="confirmPassword" autocomplete="new-password">
     <div class="row top-gap">
-    <button class="primary" onclick="savePassword()">Change password</button>
+    <button class="primary" onclick="savePassword()">${settings.hasPassword ? 'Change password' : 'Set password'}</button>
     <span class="meta">This logs you out everywhere else.</span>
     </div>
     </div>`;
+}
+
+async function saveSettings(changes, message) {
+    try {
+        await api.updateSettings(changes);
+        state.success = message;
+        render();
+    } catch (err) { fail(err); }
+}
+
+function saveBirthday() {
+    const value = $('settingsBirthday').value;
+    if (!value) return fail(new Error('Choose a date, or use Remove birthday.'));
+    saveSettings({ birthday: value }, 'Birthday saved.');
+}
+
+function clearBirthday() {
+    saveSettings({ birthday: null }, 'Birthday removed.');
+}
+
+function savePrivacy(input) {
+    state.user.isPrivate = input.checked;
+    saveSettings({ isPrivate: input.checked }, input.checked
+        ? 'Your account is now private. New followers will need your approval.'
+        : 'Your account is now public. Any pending follow requests were approved.');
+}
+
+function saveGoogleSignIn(input) {
+    saveSettings({ googleSignInEnabled: input.checked },
+        input.checked ? 'Google sign-in turned on.' : 'Google sign-in turned off. Log in with your password instead.');
+}
+
+async function linkGoogle() {
+    try { location.href = await api.startGoogleLink(); } catch (err) { fail(err); }
+}
+
+async function unlinkGoogle() {
+    if (!confirm('Unlink your Google account? You will no longer be able to sign in with Google.')) return;
+    try {
+        await api.unlinkGoogle();
+        state.success = 'Google account unlinked.';
+        render();
+    } catch (err) { fail(err); }
+}
+
+async function answerFollowRequest(userId, approve) {
+    try {
+        await (approve ? api.approveFollowRequest(userId) : api.declineFollowRequest(userId));
+        state.success = approve ? 'Follow request approved.' : 'Follow request declined.';
+        render();
+    } catch (err) { fail(err); }
 }
 
 async function saveProfile() {
@@ -1320,7 +1504,8 @@ async function saveProfile() {
 }
 
 async function savePassword() {
-    const current = $('currentPassword').value;
+    // Accounts made with Google may not have a password yet, so there's no current-password field.
+    const current = $('currentPassword')?.value ?? '';
     const next = $('newPassword').value;
     if (next !== $('confirmPassword').value) return fail(new Error('The new passwords don’t match.'));
     try {

@@ -174,7 +174,13 @@ export function listHomeFeed(userId: string, options: FeedOptions = {}) {
       OR: [
         { authorId: userId },
         { community: { memberships: { some: { userId } } } },
-        { author: { followers: { some: { followerId: userId } } } },
+        // People they follow; a private account's posts only when the two follow each other.
+        {
+          author: {
+            followers: { some: { followerId: userId } },
+            OR: [{ isPrivate: false }, { following: { some: { followedId: userId } } }],
+          },
+        },
       ],
     },
     options,

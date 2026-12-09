@@ -58,6 +58,9 @@ model User {
   accountStatus   AccountStatus         @default(active) @map("account_status")
   isDeveloper     Boolean               @default(false) @map("is_developer")
   role            UserRole              @default(user)
+  birthday        DateTime?             @db.Date
+  isPrivate       Boolean               @default(false) @map("is_private")
+  googleSignInEnabled Boolean           @default(true) @map("google_sign_in_enabled")
   avatarMediaId   String?               @map("avatar_media_id") @db.Uuid
   createdAt       DateTime              @default(now()) @map("created_at") @db.Timestamptz
   updatedAt       DateTime              @default(now()) @map("updated_at") @db.Timestamptz
@@ -80,6 +83,9 @@ model User {
   postVoteEvents  PostVoteEvent[]
   following       UserFollow[]          @relation("Follower")
   followers       UserFollow[]          @relation("Followed")
+  followRequestsSent     FollowRequest[] @relation("FollowRequester")
+  followRequestsReceived FollowRequest[] @relation("FollowRequestTarget")
+  googleLinkStates       GoogleLoginOAuthState[]
   nativeTileEdits NativeTileOverride[]  @relation("NativeTileEditor")
   youtubeConnection YoutubeConnection?
   youtubeOAuthStates YoutubeOAuthState[]
@@ -114,8 +120,11 @@ model GoogleIdentity {
 model GoogleLoginOAuthState {
   id        String   @id @db.Uuid
   stateHash String   @unique @map("state_hash") @db.Char(64)
+  // Set when a signed-in user is linking Google to their account, rather than signing in.
+  linkUserId String? @map("link_user_id") @db.Uuid
   expiresAt DateTime @map("expires_at") @db.Timestamptz
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  linkUser  User?    @relation(fields: [linkUserId], references: [id], onDelete: Cascade)
 
   @@index([expiresAt])
   @@map("google_login_oauth_states")
@@ -267,6 +276,19 @@ model UserFollow {
   @@id([followerId, followedId])
   @@index([followedId])
   @@map("user_follows")
+}
+
+// A pending follow of a private account, waiting for the account owner to approve or decline it.
+model FollowRequest {
+  requesterId String   @map("requester_id") @db.Uuid
+  targetId    String   @map("target_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+  requester   User     @relation("FollowRequester", fields: [requesterId], references: [id], onDelete: Cascade)
+  target      User     @relation("FollowRequestTarget", fields: [targetId], references: [id], onDelete: Cascade)
+
+  @@id([requesterId, targetId])
+  @@index([targetId, createdAt])
+  @@map("follow_requests")
 }
 
 model Post {

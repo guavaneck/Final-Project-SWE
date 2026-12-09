@@ -77,8 +77,21 @@ button.link {
 }
 
 button.link:hover { color: var(--accent); }
-.meta button.link.follow { padding: 0; font-size: inherit; }
-.meta button.link.follow.on { color: var(--accent); }
+/* Follow buttons. Large: profiles and user lists (primary until you follow). Small: post and comment bylines. */
+button.follow { font-weight: 600; }
+button.follow-lg { min-width: 96px; padding: 6px 16px; }
+button.follow-lg.on { color: var(--accent); }
+button.follow-sm {
+  padding: 1px 9px;
+  border-color: var(--accent);
+  background: transparent;
+  color: var(--accent);
+  font-size: inherit;
+  line-height: 1.5;
+}
+button.follow-sm:hover { background: var(--accent); color: var(--accent-text); }
+button.follow-sm.on { border-color: var(--line); color: var(--muted); }
+button.follow-sm.on:hover { border-color: var(--accent); background: transparent; color: var(--accent); }
 button.danger { color: var(--danger); }
 button.full { width: 100%; margin-top: 8px; }
 
@@ -162,6 +175,7 @@ label {
 input[type="text"],
 input[type="email"],
 input[type="password"],
+input[type="date"],
 textarea,
 select {
   width: 100%;
@@ -174,6 +188,25 @@ select {
 }
 
 textarea { min-height: 77px; resize: vertical; }
+input[type="date"] { max-width: 220px; color-scheme: dark; }
+
+/* A checkbox with its label beside it, e.g. in Settings. */
+label.check { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: 0.85rem; color: var(--text); cursor: pointer; }
+label.check input { margin: 0; width: 16px; height: 16px; accent-color: var(--accent); }
+label.check:has(input:disabled) { cursor: not-allowed; opacity: 0.6; }
+
+.page-title { margin: 0 0 12px; }
+.count-badge {
+  display: inline-block; min-width: 20px; padding: 1px 7px; border-radius: 999px;
+  background: var(--accent); color: #fff; font-size: 0.7rem; text-align: center; vertical-align: middle;
+}
+
+/* Private accounts */
+.lock-icon { display: inline-block; vertical-align: -2px; color: var(--muted); }
+h2 .lock-icon { width: 17px; height: 17px; }
+.private-notice { text-align: center; padding-block: 26px; }
+.private-notice-icon .lock-icon { width: 34px; height: 34px; margin-bottom: 6px; }
+.private-notice p { margin: 6px auto 0; max-width: 440px; }
 
 .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .row.top-gap { margin-top: 10px; }
