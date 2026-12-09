@@ -191,11 +191,14 @@ const api = {
     mods: [],
     ...toCommunityImages(c)
   })),
-  // One community, with whether the viewer moderates it.
-  getCommunity: async (id) => {
-    const c = await request('GET', `/communities/${id}`);
-    return {id: c.id, isModerator: Boolean(c.viewer?.isModerator), ...toCommunityImages(c)};
+  // One community, by ID or by name (its slug), with whether the viewer moderates it.
+  getCommunity: async (idOrSlug) => {
+    const c = await request('GET', `/communities/${encodeURIComponent(idOrSlug)}`);
+    return {id: c.id, slug: c.slug, isModerator: Boolean(c.viewer?.isModerator), ...toCommunityImages(c)};
   },
+  // Whether a name is free for a new community: {available, reason: 'invalid' | 'taken', error}.
+  checkCommunitySlug: (slug, signal) =>
+    request('GET', `/communities/slug-available?${new URLSearchParams({slug})}`, undefined, signal),
   // Moderators: image is 'logo' or 'banner'. Uploads the file, then sets it. Returns the new images.
   setCommunityImage: async (id, image, file) => {
     const media = await api.uploadMedia(file);

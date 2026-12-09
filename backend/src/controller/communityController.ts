@@ -7,6 +7,10 @@ import { mediaView, purgeMedia } from "../services/mediaService.js";
 import { AVATAR_TYPES } from "../services/userService.js";
 
 const SLUG = /^[a-z0-9_]{3,32}$/;
+const SLUG_RULE = "Community name must be 3-32 lowercase letters, numbers, or underscores";
+// Looking a community up by name is looser than SLUG: names made outside the create form (the demo seed's
+// "creator-lab") can have hyphens.
+const SLUG_LOOKUP = /^[a-z0-9_-]{1,64}$/;
 
 type StoredCommunity = {
   logoMedia: Parameters<typeof mediaView>[0] | null;
@@ -56,14 +60,33 @@ export async function listCommunities(req: Request, res: Response) {
   res.json(await Promise.all(communities.map(async (c) => ({ ...(await communityView(c)), viewerJoined: joined.has(c.id) }))));
 }
 
+//GET /api/communities/slug-available?slug=
+// For the create form: whether a community name is free. reason is "invalid" (doesn't fit the name rule)
+// or "taken" when it isn't. Names are matched in any letter case, as they are when creating.
+export async function checkSlugAvailable(req: Request, res: Response) {
+  const slug = typeof req.query.slug === "string" ? req.query.slug.trim().toLowerCase() : "";
+  if (!SLUG.test(slug)) {
+    return res.json({ slug, available: false, reason: "invalid", error: SLUG_RULE });
+  }
+  if (await db.isCommunitySlugTaken(slug)) {
+    return res.json({ slug, available: false, reason: "taken", error: "That community name is already taken" });
+  }
+  res.json({ slug, available: true });
+}
+
 //GET /api/communities/:communityId
+// :communityId may also be the community's name (its slug), as in /c/<name>, in any letter case.
 // Includes the moderators, and whether the viewer (if logged in) moderates or is banned from the community.
 export async function getCommunity(req: Request<{ communityId: string }>, res: Response) {
-  const { communityId } = req.params;
-  const community = isUuid(communityId) ? await db.getCommunityById(communityId) : null;
+  const key = req.params.communityId;
+  const slug = key.toLowerCase();
+  const community = isUuid(key)
+    ? await db.getCommunityById(key)
+    : SLUG_LOOKUP.test(slug) ? await db.getCommunityBySlug(slug) : null;
   if (!community) {
     return res.status(404).json({ error: "Community not found" });
   }
+  const communityId = community.id;
   const viewerId = req.auth?.user.id;
   const [moderators, isModerator, isBanned] = await Promise.all([
     db.listModerators(communityId),
@@ -85,7 +108,7 @@ export async function createCommunity(req: Request, res: Response) {
   const description = typeof raw.description === "string" ? raw.description.trim() : "";
 
   if (!SLUG.test(slug)) {
-    return res.status(400).json({ error: "Community name must be 3-32 lowercase letters, numbers, or underscores" });
+    return res.status(400).json({ error: SLUG_RULE });
   }
   const error = nameError(name) ?? descriptionError(description);
   if (error) {

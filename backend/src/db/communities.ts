@@ -101,6 +101,15 @@ export function getCommunityById(id: string) {
   return prisma.community.findUnique({ where: { id }, include: withImages });
 }
 
+// slug is the community's unique name, as in /c/<slug>.
+export function getCommunityBySlug(slug: string) {
+  return prisma.community.findUnique({ where: { slug }, include: withImages });
+}
+
+export async function isCommunitySlugTaken(slug: string): Promise<boolean> {
+  return (await prisma.community.count({ where: { slug } })) > 0;
+}
+
 export async function joinCommunity(communityId: string, userId: string): Promise<void> {
   await prisma.communityMembership.upsert({
     where: { communityId_userId: { communityId, userId } },

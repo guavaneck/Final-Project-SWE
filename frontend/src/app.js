@@ -1,6 +1,7 @@
 const state = {
-    view: 'home',        
+    view: 'home',
     communityId: null,
+    communitySlug: null,  // the open community's name, for its /c/<name> URL
     postId: null,
     username: null,
     userList: null,
@@ -63,15 +64,20 @@ const userLink = (name, badges) =>
 const authorBadges = (badges, communityId) =>
     ({ admin: badges.admin, modOf: badges.mod ? communityName(communityId) : null });
 
-const communityLink = (id, name = communityName(id)) =>
-    `<a class="tag" href="/communities/${esc(encodeURIComponent(id))}" onclick="event.preventDefault(); go('home',{communityId:${js(id)}})">c/${esc(name)}</a>`;
+// A community's page: /c/<name>, or by ID when its name isn't known.
+const slugFor = (id) => state.communities.find((c) => c.id === id)?.name ?? null;
+const communityPath = (id, slug = slugFor(id)) =>
+    slug ? `/c/${encodeURIComponent(slug)}` : `/communities/${encodeURIComponent(id)}`;
+
+const communityLink = (id, slug = slugFor(id)) =>
+    `<a class="tag" href="${esc(communityPath(id, slug))}" onclick="event.preventDefault(); go('home',{communityId:${js(id)},communitySlug:${js(slug ?? null)}})">c/${esc(slug ?? communityName(id))}</a>`;
 
 function go(view, extra = {}) {
     closeShellMenus();
     if (state.view === 'gameDev' && view !== 'gameDev') stopGame();
     clearUploads();
     resetFeed();
-    const next = { view, communityId: null, postId: null, postType: null, username: null, userList: null, replyTo: null, analyticsPostId: null, searchQuery: '', searchSubmitted: false, ...extra };
+    const next = { view, communityId: null, communitySlug: null, postId: null, postType: null, username: null, userList: null, replyTo: null, analyticsPostId: null, searchQuery: '', searchSubmitted: false, ...extra };
     const path = pathFor(next);
     if (location.pathname + location.search !== path) {
         history.pushState({ inApp: true }, '', path);
@@ -102,7 +108,11 @@ function pathFor(next) {
     if (next.view === 'user' && next.username) return `/u/${encodeURIComponent(next.username)}${next.userList ? '/' + next.userList : ''}`;
     if (next.view === 'newPost') return '/posts/new' + (next.postType === 'pico8' ? '?type=pico8' : '');
     if (next.view === 'newCommunity') return '/communities/new';
-    if (next.view === 'home') return (next.communityId ? `/communities/${encodeURIComponent(next.communityId)}` : '/') + feedQuery();
+    if (next.view === 'home') {
+        const slug = next.communitySlug || slugFor(next.communityId);
+        if (!next.communityId && !slug) return '/' + feedQuery();
+        return communityPath(next.communityId, slug) + feedQuery();
+    }
     return '/';
 }
 
@@ -120,6 +130,9 @@ function stateFromPath(pathname) {
     if (post) return { view: 'post', communityId: null, postId: post[1] };
     const analyticsPost = /^\/analytics\/posts\/([0-9A-HJKMNP-TV-Z]{12})$/i.exec(pathname);
     if (analyticsPost) return { view: 'analytics', communityId: null, postId: null, analyticsPostId: analyticsPost[1] };
+    // /c/<name> is the readable address. Old /communities/<id> links still work and are rewritten to it.
+    const named = /^\/c\/([a-z0-9_-]{1,64})$/i.exec(pathname);
+    if (named) return { view: 'home', communityId: null, communitySlug: named[1].toLowerCase(), postId: null };
     const community = /^\/communities\/([0-9a-f-]{36})$/i.exec(pathname);
     if (community) return { view: 'home', communityId: community[1], postId: null };
     const user = /^\/u\/([a-z0-9_]{3,32})(?:\/(followers|following))?$/i.exec(pathname);
@@ -136,7 +149,7 @@ function syncStateFromLocation() {
     }
     const searchQuery = route.view === 'search' ? (new URLSearchParams(location.search).get('q') ?? '').slice(0, 120).trim() : '';
     const postType = route.view === 'newPost' && new URLSearchParams(location.search).get('type') === 'pico8' ? 'pico8' : null;
-    Object.assign(state, route, { replyTo: null, postType, searchQuery, searchSubmitted: false });
+    Object.assign(state, { communitySlug: null }, route, { replyTo: null, postType, searchQuery, searchSubmitted: false });
     $('q').value = searchQuery;
     if (route.view === 'home') {
         const params = new URLSearchParams(location.search);
@@ -203,6 +216,34 @@ function fail(err) {
     render();
 }
 
+// A community page is addressed by name (/c/<name>) but loads by ID. Looks up whichever is missing:
+// the ID for a /c/<name> address, or the name for an old /communities/<id> one, whose address is then
+// rewritten to the readable form. An unknown name goes back home with a notice.
+async function resolveCommunityRoute() {
+    if (state.view !== 'home') return;
+    const slug = state.communitySlug;
+    if (slug && !state.communityId) {
+        let id = state.communities.find((c) => c.name === slug)?.id;
+        if (!id) {
+            try { id = (await api.getCommunity(slug)).id; }
+            catch (err) { if (err.status !== 404) throw err; }
+        }
+        if (!id) {
+            state.notice = `There's no community called c/${slug}.`;
+            state.communitySlug = null;
+            history.replaceState({}, '', '/');
+            return;
+        }
+        state.communityId = id;
+    } else if (state.communityId && !slug) {
+        const found = slugFor(state.communityId)
+            ?? (await api.getCommunity(state.communityId).catch(() => null))?.slug;
+        if (!found) return;
+        state.communitySlug = found;
+        history.replaceState(history.state, '', pathFor(state) + location.hash);
+    }
+}
+
 // Main
 let renderCount = 0;
 let shownPage = null;
@@ -229,7 +270,8 @@ async function render() {
         }
     }
 
-    const page = state.view === 'home' ? feedKey() : [state.view, state.communityId, state.postId, state.username, state.searchQuery].join('|');
+    const pageKey = () => state.view === 'home' ? feedKey() : [state.view, state.communityId, state.postId, state.username, state.searchQuery].join('|');
+    let page = pageKey();
     if (page !== shownPage) {
         const heading = state.view === 'home' ? feedHeadingView() : '';
         replaceMain(heading + '<div class="empty" role="status">Loading…</div>');
@@ -244,6 +286,9 @@ async function render() {
             Object.assign(state, {user, communities, following, requested, shellLoaded: true});
             updateShell(true);
         }
+        await resolveCommunityRoute();
+        if (current !== renderCount) return;
+        page = pageKey();
         const html = await pageView(state.user);
         if (current !== renderCount) return;
         shownPage = page;
@@ -1199,7 +1244,9 @@ function newCommunityView() {
     <div class="card">
     <h2 class="flush">Create community</h2>
     <label for="communitySlug">Name</label>
-    <input type="text" id="communitySlug" placeholder="3-32 lowercase letters, numbers, or _">
+    <input type="text" id="communitySlug" placeholder="3-32 lowercase letters, numbers, or _" maxlength="32"
+      autocomplete="off" spellcheck="false" aria-describedby="communitySlugStatus" oninput="checkCommunitySlug(this.value)">
+    <div class="field-status meta" id="communitySlugStatus" role="status" aria-live="polite"></div>
     <label for="communityName">Display name</label>
     <input type="text" id="communityName" maxlength="100">
     <label for="communityDesc">Description</label>
@@ -1211,6 +1258,43 @@ function newCommunityView() {
     </div>`;
 }
 
+// Checks the new community's name while it's typed: first its format, then (after a short pause)
+// whether it's taken. Only the latest check updates the message.
+const COMMUNITY_SLUG = /^[a-z0-9_]{3,32}$/;
+let slugCheck = { timer: null, controller: null };
+
+function setSlugStatus(text, tone = '') {
+    const status = $('communitySlugStatus');
+    if (!status) return;
+    status.textContent = text;
+    status.className = `field-status meta${tone ? ' ' + tone : ''}`;
+}
+
+function checkCommunitySlug(value) {
+    clearTimeout(slugCheck.timer);
+    slugCheck.controller?.abort();
+    const slug = value.trim().toLowerCase();
+    if (!slug) return setSlugStatus('');
+    if (!COMMUNITY_SLUG.test(slug)) {
+        return setSlugStatus(slug.length < 3
+            ? 'Name must be at least 3 characters.'
+            : 'Use only lowercase letters, numbers, or underscores.', 'error');
+    }
+    setSlugStatus('Checking…');
+    slugCheck.timer = setTimeout(async () => {
+        const controller = new AbortController();
+        slugCheck.controller = controller;
+        try {
+            const result = await api.checkCommunitySlug(slug, controller.signal);
+            if (controller.signal.aborted) return;
+            if (result.available) setSlugStatus(`c/${slug} is available.`, 'ok');
+            else setSlugStatus(result.reason === 'taken' ? `c/${slug} is already taken.` : result.error, 'error');
+        } catch (err) {
+            if (!controller.signal.aborted) setSlugStatus('');
+        }
+    }, 300);
+}
+
 async function submitCommunity() {
     try {
         const c = await api.createCommunity({
@@ -1219,7 +1303,7 @@ async function submitCommunity() {
             description: $('communityDesc').value.trim()
         });
         state.communities = await api.listCommunities();
-        go('home', { communityId: c.id });
+        go('home', { communityId: c.id, communitySlug: c.slug });
     } catch (err) { fail(err); }
 }
 

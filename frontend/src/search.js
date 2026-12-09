@@ -44,7 +44,7 @@ function showSearchStatus(message) {
 function showSearchSuggestions(query, {trending, communities, posts}) {
     const groups = [
         ['Trending searches', trending.map((term) => ({title: term, term}))],
-        [query ? 'Communities' : 'Popular communities', communities.map((c) => ({title: `c/${c.slug}`, detail: c.name, href: `/communities/${c.id}`, icon: c.slug.charAt(0).toUpperCase()}))],
+        [query ? 'Communities' : 'Popular communities', communities.map((c) => ({title: `c/${c.slug}`, detail: c.name, href: `/c/${encodeURIComponent(c.slug)}`, icon: c.slug.charAt(0).toUpperCase()}))],
         ['Posts', posts.map((post) => ({title: post.title, detail: `c/${post.community}`, href: `/posts/${post.id}`, icon: '≡'}))]
     ];
     searchOptions.innerHTML = groups.filter(([, items]) => items.length).map(([label, items]) => `
@@ -148,7 +148,7 @@ async function searchResultsView() {
     if (!searchQuery) return '<div class="empty">Enter a search to find posts and communities.</div>';
     const {communities, posts} = await api.searchForum(searchQuery, searchSubmitted);
     const sections = [
-        ['Communities', communities.map((c) => ({href: `/communities/${c.id}`, title: `c/${c.slug}`, detail: c.name}))],
+        ['Communities', communities.map((c) => ({href: `/c/${encodeURIComponent(c.slug)}`, title: `c/${c.slug}`, detail: c.name}))],
         ['Posts', posts.map((p) => ({href: `/posts/${p.id}`, title: p.title, detail: `c/${p.community}`, excerpt: p.excerpt}))]
     ];
     return `<h1 class="search-results-title">Results for “${esc(searchQuery)}”</h1>` + (sections.map(([title, items]) => items.length ? `
