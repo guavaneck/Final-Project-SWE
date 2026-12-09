@@ -3,20 +3,20 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Forum</title>
+  <title>Share Square</title>
   <link rel="stylesheet" href="/frontend/src/stylesheet.css">
   <link rel="stylesheet" href="/frontend/src/forum-shell.css">
 </head>
 <body>
   <header class="forum-bar">
     <div class="forum-brand">
-      <a class="logo" href="/">Forum</a>
+      <a class="logo" href="/">Share Square</a>
       <button id="newPostBtn" class="primary" onclick="go('newPost')" hidden>+ Post</button>
     </div>
     <form class="forum-search" id="forumSearch" role="search" action="/search" hidden>
       <div class="search-field">
         <span class="search-icon" aria-hidden="true"></span>
-        <input id="q" name="q" type="search" placeholder="Search Forum" aria-label="Search Forum" autocomplete="off" maxlength="120" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="searchOptions">
+        <input id="q" name="q" type="search" placeholder="Search Share Square" aria-label="Search Share Square" autocomplete="off" maxlength="120" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="searchOptions">
         <button class="search-submit" type="submit" aria-label="Submit search" hidden><span aria-hidden="true">→</span></button>
       </div>
       <div class="search-panel" id="searchPanel" hidden>
@@ -45,7 +45,7 @@
   </header>
 
   <div class="forum-layout">
-    <nav class="forum-nav" id="forumNav" aria-label="Forum">
+    <nav class="forum-nav" id="forumNav" aria-label="Share Square">
       <div class="nav-group">
         <a class="navitem" href="/">Home</a>
         <a class="navitem" id="popularLink" href="/popular" hidden>Popular</a>
