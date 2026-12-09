@@ -342,6 +342,10 @@ async function logout() {
 let feed = { key: null, posts: [], nextCursor: null, loading: false, error: null };
 let feedObserver = null;
 let followList = { key: null, users: [], nextCursor: null };
+// The open community's images and whether the viewer moderates it. Kept until the feed resets,
+// which also keeps the temporary image URLs fresh.
+let communityInfo = null;
+let editingCommunityId = null;
 
 const feedKey = () => state.view === 'home'
     ? [state.view, state.communityId, state.feedSort, state.feedSort === 'top' ? state.feedRange : ''].join('|')
@@ -358,6 +362,7 @@ function resetFeed() {
     feedObserver = null;
     feed = { key: null, posts: [], nextCursor: null, loading: false, error: null };
     followList = { key: null, users: [], nextCursor: null };
+    communityInfo = null;
 }
 
 async function feedView(emptyMessage = 'No posts yet.') {
@@ -373,26 +378,120 @@ async function feedView(emptyMessage = 'No posts yet.') {
         ? 'No posts in this time range.'
         : emptyMessage;
     const list = feed.posts.map((p) => postCard(p)).join('') || `<div class="empty">${empty}</div>`;
-    return (home ? feedHeadingView() : '') + `<div id="feedPosts">${list}</div><div id="feedMore">${feedMoreView()}</div>`;
+    const heading = home ? feedHeadingView(await loadCommunityInfo()) : '';
+    return heading + `<div id="feedPosts">${list}</div><div id="feedMore">${feedMoreView()}</div>`;
 }
 
-function feedHeadingView() {
+async function loadCommunityInfo() {
+    const id = state.communityId;
+    if (!id) return null;
+    if (communityInfo?.id !== id) {
+        try {
+            communityInfo = await api.getCommunity(id);
+        } catch {
+            communityInfo = { id, isModerator: false, logoUrl: null, bannerUrl: null };
+        }
+    }
+    return communityInfo;
+}
+
+function feedHeadingView(info) {
     const c = state.communities.find((x) => x.id === state.communityId);
-    const header = c ? `<header class="community-banner">
-      <div class="community-banner-art" aria-hidden="true"></div>
+    if (!c) return feedSortView();
+    const { logoUrl, bannerUrl } = info ?? c;
+    const isModerator = Boolean(info?.isModerator);
+    const canReset = Boolean(state.user?.isAdmin && (logoUrl || bannerUrl));
+    const header = `<header class="community-banner">
+      <div class="community-banner-art${bannerUrl ? ' has-image' : ''}">
+        ${bannerUrl ? `<img src="${esc(bannerUrl)}" alt="c/${esc(c.name)} banner">` : ''}
+      </div>
       <div class="community-banner-body">
         <div class="community-banner-identity">
-          <span class="avatar community-banner-avatar" aria-hidden="true">${esc(c.name.charAt(0).toUpperCase())}</span>
+          ${logoUrl
+            ? `<img class="avatar community-banner-avatar" src="${esc(logoUrl)}" alt="c/${esc(c.name)} logo">`
+            : `<span class="avatar community-banner-avatar" aria-hidden="true">${esc(c.name.charAt(0).toUpperCase())}</span>`}
           <h1>${esc(c.title)}</h1>
         </div>
         <div class="row community-banner-actions">
           <button onclick="go('newPost',{communityId:${js(c.id)}})">+ Create post</button>
           <button class="${c.joined ? '' : 'primary'}" onclick="toggleMembership(${js(c.id)})">${c.joined ? 'Leave community' : 'Join community'}</button>
+          ${isModerator ? `<button aria-expanded="${editingCommunityId === c.id}" onclick="toggleCommunityEditor()">Edit community</button>` : ''}
+          ${canReset ? '<button class="danger" onclick="resetCommunityAppearance()">Reset to default</button>' : ''}
         </div>
       </div>
       ${c.desc ? `<p class="meta">${esc(c.desc)}</p>` : ''}
-    </header>` : '';
+      ${isModerator && editingCommunityId === c.id ? communityEditorView(logoUrl, bannerUrl) : ''}
+    </header>`;
     return header + feedSortView();
+}
+
+const COMMUNITY_IMAGE_TYPES = 'image/jpeg,image/png,image/gif,image/webp';
+
+function communityEditorView(logoUrl, bannerUrl) {
+    const field = (image, label, url, hint) => `
+      <div class="community-editor-field">
+        <div><b>${label}</b><div class="meta">${hint}</div></div>
+        <div class="row">
+          <label class="button" for="community-${image}-file">${url ? `Change ${image}` : `Upload ${image}`}</label>
+          <input type="file" id="community-${image}-file" accept="${COMMUNITY_IMAGE_TYPES}" hidden onchange="changeCommunityImage(this, '${image}')">
+          ${url ? `<button class="link danger" onclick="removeCommunityImage('${image}')">Remove ${image}</button>` : ''}
+        </div>
+      </div>`;
+    return `<section class="card community-editor" aria-label="Edit community">
+      <h3>Edit community</h3>
+      ${field('logo', 'Logo', logoUrl, 'Square image, shown beside the community name.')}
+      ${field('banner', 'Background banner', bannerUrl, 'Wide image, about 1200 × 200, shown across the top.')}
+      <div class="row top-gap">
+        <span class="meta" id="communityEditorStatus" role="status"></span>
+        <span class="spacer"></span>
+        <button onclick="toggleCommunityEditor()">Done</button>
+      </div>
+    </section>`;
+}
+
+function toggleCommunityEditor() {
+    editingCommunityId = editingCommunityId === state.communityId ? null : state.communityId;
+    render();
+}
+
+// Shows new images in the header and the sidebar.
+function applyCommunityImages(id, images) {
+    if (communityInfo?.id === id) Object.assign(communityInfo, images);
+    const c = state.communities.find((x) => x.id === id);
+    if (c) Object.assign(c, images);
+    render();
+}
+
+async function changeCommunityImage(input, image) {
+    const file = input.files[0];
+    input.value = '';
+    if (!file) return;
+    const id = state.communityId;
+    $('communityEditorStatus').textContent = 'Uploading…';
+    try {
+        const images = await api.setCommunityImage(id, image, file);
+        state.success = image === 'logo' ? 'Logo updated.' : 'Banner updated.';
+        applyCommunityImages(id, images);
+    } catch (err) { fail(err); }
+}
+
+async function removeCommunityImage(image) {
+    const id = state.communityId;
+    try {
+        const images = await api.removeCommunityImage(id, image);
+        state.success = image === 'logo' ? 'Logo removed.' : 'Banner removed.';
+        applyCommunityImages(id, images);
+    } catch (err) { fail(err); }
+}
+
+async function resetCommunityAppearance() {
+    const id = state.communityId;
+    if (!confirm('Reset this community to the default look? Its logo and banner will be deleted.')) return;
+    try {
+        const images = await api.resetCommunityAppearance(id);
+        state.success = 'Community reset to the default look.';
+        applyCommunityImages(id, images);
+    } catch (err) { fail(err); }
 }
 
 function feedSortView() {

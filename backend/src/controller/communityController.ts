@@ -3,8 +3,25 @@ import { Prisma } from "../generated/prisma/client.js";
 import * as db from "../db/index.js";
 import { authenticatedUser } from "../middleware/auth.js";
 import { isUuid } from "../services/postService.js";
+import { mediaView, purgeMedia } from "../services/mediaService.js";
+import { AVATAR_TYPES } from "../services/userService.js";
 
 const SLUG = /^[a-z0-9_]{3,32}$/;
+
+type StoredCommunity = {
+  logoMedia: Parameters<typeof mediaView>[0] | null;
+  bannerMedia: Parameters<typeof mediaView>[0] | null;
+};
+
+// The client-facing community: logo and banner as viewable media (or null for the default look).
+async function communityView<T extends StoredCommunity>(community: T) {
+  const { logoMedia, bannerMedia, ...rest } = community;
+  return {
+    ...rest,
+    logo: logoMedia ? await mediaView(logoMedia) : null,
+    banner: bannerMedia ? await mediaView(bannerMedia) : null,
+  };
+}
 const VISIBILITIES = ["public", "private"] as const;
 const BAN_REASON_MAX_LENGTH = 500;
 
@@ -36,7 +53,7 @@ export async function listCommunities(req: Request, res: Response) {
     viewerId ? db.listJoinedCommunityIds(viewerId) : [],
   ]);
   const joined = new Set(joinedIds);
-  res.json(communities.map((c) => ({ ...c, viewerJoined: joined.has(c.id) })));
+  res.json(await Promise.all(communities.map(async (c) => ({ ...(await communityView(c)), viewerJoined: joined.has(c.id) }))));
 }
 
 //GET /api/communities/:communityId
@@ -53,7 +70,7 @@ export async function getCommunity(req: Request<{ communityId: string }>, res: R
     viewerId ? db.isModerator(communityId, viewerId) : false,
     viewerId ? db.isBanned(communityId, viewerId) : false,
   ]);
-  res.json({ ...community, moderators, viewer: { isModerator, isBanned } });
+  res.json({ ...(await communityView(community)), moderators, viewer: { isModerator, isBanned } });
 }
 
 //POST /api/communities
@@ -147,7 +164,53 @@ export async function updateCommunity(req: Request<{ communityId: string }>, res
   if (error) {
     return res.status(400).json({ error });
   }
-  res.json(await db.updateCommunity(req.params.communityId, changes));
+  res.json(await communityView(await db.updateCommunity(req.params.communityId, changes)));
+}
+
+// Sets or clears the logo or banner, deletes the image it replaced, and sends the updated community.
+async function replaceCommunityImage(
+  req: Request<{ communityId: string }>,
+  res: Response,
+  image: db.CommunityImage,
+  mediaId: string | null,
+) {
+  const { communityId } = req.params;
+  const result = await db.setCommunityImage(communityId, image, mediaId, authenticatedUser(req).id, AVATAR_TYPES);
+  if (!result) {
+    return res.status(409).json({
+      error: `That media can't be the ${image}. It must be an image you uploaded that has finished and isn't on a post.`,
+    });
+  }
+  if (result.previous) await purgeMedia([result.previous]);
+  res.json(await communityView((await db.getCommunityById(communityId))!));
+}
+
+//PUT /api/communities/:communityId/logo and /banner (moderators)
+// Takes mediaId: an image uploaded with POST /api/media and completed.
+export function setCommunityImage(image: db.CommunityImage) {
+  return async (req: Request<{ communityId: string }>, res: Response) => {
+    const { mediaId } = req.body ?? {};
+    if (!isUuid(mediaId)) {
+      return res.status(400).json({ error: "mediaId must be a media ID" });
+    }
+    await replaceCommunityImage(req, res, image, mediaId);
+  };
+}
+
+//DELETE /api/communities/:communityId/logo and /banner (moderators)
+export function removeCommunityImage(image: db.CommunityImage) {
+  return (req: Request<{ communityId: string }>, res: Response) => replaceCommunityImage(req, res, image, null);
+}
+
+//DELETE /api/communities/:communityId/appearance (admins)
+// Puts the community back to the default look by removing its logo and banner, e.g. when they break the rules.
+export async function resetCommunityAppearance(req: Request<{ communityId: string }>, res: Response) {
+  const { communityId } = req.params;
+  if (!isUuid(communityId) || !(await db.getCommunityById(communityId))) {
+    return res.status(404).json({ error: "Community not found" });
+  }
+  await purgeMedia(await db.resetCommunityImages(communityId));
+  res.json(await communityView((await db.getCommunityById(communityId))!));
 }
 
 //GET /api/communities/:communityId/moderators

@@ -40,6 +40,9 @@ const toUser = (u) => ({
   avatarUrl: u.avatar ? u.avatar.url : null
 });
 
+// A community's custom images; null means the default look.
+const toCommunityImages = (c) => ({logoUrl: c.logo?.url ?? null, bannerUrl: c.banner?.url ?? null});
+
 // admin: a site admin (shown everywhere). mod: moderates the community this post or comment is in.
 const toBadges = (author) => ({admin: author?.role === 'admin', mod: Boolean(author?.isModerator)});
 
@@ -162,8 +165,22 @@ const api = {
     members: c._count.memberships,
     createdAt: c.createdAt,
     joined: Boolean(c.viewerJoined),
-    mods: []
+    mods: [],
+    ...toCommunityImages(c)
   })),
+  // One community, with whether the viewer moderates it.
+  getCommunity: async (id) => {
+    const c = await request('GET', `/communities/${id}`);
+    return {id: c.id, isModerator: Boolean(c.viewer?.isModerator), ...toCommunityImages(c)};
+  },
+  // Moderators: image is 'logo' or 'banner'. Uploads the file, then sets it. Returns the new images.
+  setCommunityImage: async (id, image, file) => {
+    const media = await api.uploadMedia(file);
+    return toCommunityImages(await request('PUT', `/communities/${id}/${image}`, {mediaId: media.id}));
+  },
+  removeCommunityImage: async (id, image) => toCommunityImages(await request('DELETE', `/communities/${id}/${image}`)),
+  // Admins: removes the logo and banner, back to the default look.
+  resetCommunityAppearance: async (id) => toCommunityImages(await request('DELETE', `/communities/${id}/appearance`)),
   createCommunity: ({slug, name, description}) => request('POST', '/communities', {slug, name, description}),
   joinCommunity: (id) => request('PUT', `/communities/${id}/membership`),
   leaveCommunity: (id) => request('DELETE', `/communities/${id}/membership`),
