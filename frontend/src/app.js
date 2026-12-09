@@ -631,14 +631,16 @@ function voteButtons(item, call) {
 }
 
 // Follow, Following, or Requested (waiting on a private account to approve). Clicking either of the last two
-// undoes it.
-function followButton(authorId) {
+// undoes it. large: a full-size button for profiles and user lists; otherwise a compact one for bylines.
+function followButton(authorId, { large = false } = {}) {
     if (!authorId || !state.user || authorId === state.user.id) return '';
     const on = state.following.has(authorId);
     const requested = !on && state.requested.has(authorId);
     const label = on ? 'Following' : requested ? 'Requested' : 'Follow';
     const title = requested ? ' title="Waiting for approval. Click to cancel the request." aria-label="Requested. Click to cancel."' : '';
-    return `· <button class="link follow ${on || requested ? 'on' : ''}"${title} onclick="toggleFollow(${js(authorId)})">${label}</button> `;
+    const classes = ['follow', large ? 'follow-lg' : 'follow-sm', on || requested ? 'on' : large ? 'primary' : ''].join(' ');
+    const button = `<button type="button" class="${classes}"${title} onclick="toggleFollow(${js(authorId)})">${label}</button>`;
+    return large ? button : `· ${button} `;
 }
 
 async function toggleFollow(userId) {
@@ -1245,8 +1247,10 @@ function lockedUserView(u) {
     ${avatarView(u, 'lg')}
     <div>
     <h2 class="flush">u/${esc(u.name)} ${LOCK_ICON}${userBadges({ admin: u.isAdmin })}</h2>
-    <div class="meta">${esc(u.displayName)} ${followButton(u.id)}</div>
+    <div class="meta">${esc(u.displayName)}</div>
     </div>
+    <span class="spacer"></span>
+    ${followButton(u.id, { large: true })}
     </div>
     <div class="redacted-block" aria-hidden="true">
       <span class="redacted" style="width: 70%"></span>
@@ -1283,8 +1287,10 @@ async function userView(viewer) {
     ${avatarView(u, 'lg')}
     <div>
     <h2 class="flush">u/${esc(u.name)}${u.isPrivate ? ` ${LOCK_ICON}` : ''}${userBadges({ admin: u.isAdmin })}</h2>
-    <div class="meta">${esc(u.displayName)}${joined} ${followButton(u.id)}</div>
+    <div class="meta">${esc(u.displayName)}${joined}</div>
     </div>
+    <span class="spacer"></span>
+    ${followButton(u.id, { large: true })}
     </div>
     ${u.bio ? `<p>${esc(u.bio)}</p>` : ''}
     ${u.id === viewer.id ? `<div class="row top-gap"><button onclick="go('profile')">Edit profile</button>${u.isPrivate ? '<span class="meta">Your account is private. Only mutual followers see your posts.</span>' : ''}</div>` : ''}
@@ -1306,7 +1312,7 @@ async function followListView() {
         followList = { key, ...page };
     }
     const rows = followList.users.map((u) =>
-        `<li class="row">${avatarView(u)}<div>${userLink(u.name, { admin: u.isAdmin })}<div class="meta">${esc(u.displayName)} ${followButton(u.id)}</div></div></li>`).join('');
+        `<li class="row">${avatarView(u)}<div>${userLink(u.name, { admin: u.isAdmin })}<div class="meta">${esc(u.displayName)}</div></div><span class="spacer"></span>${followButton(u.id, { large: true })}</li>`).join('');
     if (!rows) return `<div class="empty">${state.userList === 'followers' ? 'No followers yet.' : 'Not following anyone yet.'}</div>`;
     const more = followList.nextCursor ? '<button class="load-more" onclick="loadMoreFollows()">Load more</button>' : '';
     return `<div class="card"><ul class="user-list">${rows}</ul></div>${more}`;

@@ -77,8 +77,21 @@ button.link {
 }
 
 button.link:hover { color: var(--accent); }
-.meta button.link.follow { padding: 0; font-size: inherit; }
-.meta button.link.follow.on { color: var(--accent); }
+/* Follow buttons. Large: profiles and user lists (primary until you follow). Small: post and comment bylines. */
+button.follow { font-weight: 600; }
+button.follow-lg { min-width: 96px; padding: 6px 16px; }
+button.follow-lg.on { color: var(--accent); }
+button.follow-sm {
+  padding: 1px 9px;
+  border-color: var(--accent);
+  background: transparent;
+  color: var(--accent);
+  font-size: inherit;
+  line-height: 1.5;
+}
+button.follow-sm:hover { background: var(--accent); color: var(--accent-text); }
+button.follow-sm.on { border-color: var(--line); color: var(--muted); }
+button.follow-sm.on:hover { border-color: var(--accent); background: transparent; color: var(--accent); }
 button.danger { color: var(--danger); }
 button.full { width: 100%; margin-top: 8px; }
 
