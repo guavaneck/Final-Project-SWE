@@ -95,14 +95,31 @@ Authentication uses opaque 30-day sessions. The raw token is returned once by re
 These all act on the current user, and the ones that change the profile return it in the same shape as `GET /api/auth/me`.
 
 - `PATCH /api/users/me` accepts any of `username`, `displayName` (1-80 characters), and `bio` (up to 500 characters). Omitted fields stay the same; `null` or `""` clears `bio`. A taken username returns `409`.
-- `PUT /api/users/me/password` accepts `currentPassword` and `newPassword` (8-128 characters). A wrong current password returns `403`. Changing the password logs out every other session; the one making the request stays logged in.
+- `PUT /api/users/me/password` accepts `currentPassword` and `newPassword` (8-128 characters). A wrong current password returns `403`. Changing the password logs out every other session; the one making the request stays logged in. Accounts created with Google have no password yet: they set one by sending only `newPassword`.
 - `PUT /api/users/me/avatar` accepts `mediaId`: a JPEG, PNG, GIF, or WebP uploaded with `POST /api/media` and completed, and not on a post. Anything else returns `409`. The previous avatar's file is deleted.
 - `DELETE /api/users/me/avatar` removes the avatar and deletes its file.
 
+## Account settings
+
+The **Settings** page (`/settings`, in the account menu) holds the password, birthday, privacy, and Google sign-in.
+
+- `GET /api/users/me/settings` returns `birthday` (`"YYYY-MM-DD"` or `null`), `isPrivate`, `hasPassword`, `google: { linked, email, signInEnabled }`, and `pendingFollowRequests`.
+- `PATCH /api/users/me/settings` accepts any of `birthday` (`"YYYY-MM-DD"` between 1900 and today, or `null` to clear), `isPrivate`, and `googleSignInEnabled`, and returns the settings. The birthday is never shown to anyone else. Making an account public approves its pending follow requests. Turning Google sign-in off returns `409` if the account has no password, so nobody locks themselves out.
+- `POST /api/auth/google/link` returns `{ authorizationUrl }` for Google's consent page. Finishing it links that Google account to the signed-in user and lands on `/settings?google=linked`, or `taken` (linked to another user), `already_linked` (unlink the current one first), or `failed`. When Google sign-in is turned off, signing in with that Google account is refused (`/?google_login=failed&reason=google_disabled`); it never creates a new account.
+- `DELETE /api/users/me/google` unlinks Google. It returns `409` if the account has no password, and `404` if nothing is linked.
+
+### Private accounts
+
+A private account's post history, followers, following, bio, join date, and counts are visible only to the owner and to mutual connections (they follow each other). Everyone else gets a locked profile with just the name and avatar, and the app shows a lock icon. Posts the user makes in communities stay visible in those communities, and a private account's posts reach a follower's home feed only when they follow each other.
+
+- `PUT /api/users/:userId/follow` returns `{ "status": "following" }`, or `{ "status": "requested" }` for a private account, which sends a follow request instead. `DELETE` on the same path unfollows or cancels a pending request.
+- `GET /api/users/me/follow-requests` lists incoming requests, oldest first, as `{ user, requestedAt }`. `PUT /api/users/me/follow-requests/:userId` approves one (it becomes a follow) and `DELETE` declines it; either returns `404` if there's no such request.
+- `GET /api/users/me/follow-requests/sent` returns the IDs of accounts the user is waiting on.
+
 ## Public profiles
 
-- `GET /api/users/:username` returns anyone's public profile, with no login needed: `id`, `username`, `displayName`, `bio`, `createdAt`, `avatar`, and the follower and following counts as `_count.followers` and `_count.following`. It never includes `email`. Usernames are matched in any letter case, and random or deleted users return `404`. Deleted accounts aren't counted.
-- `GET /api/users/:username/followers` lists the people who follow a user, and `GET /api/users/:username/following` lists the people they follow, with no login needed. Both return `{ "users": [...], "nextCursor": string | null }`: up to 50 users sorted by username, each with `id`, `username`, `displayName`, and `avatar`. For the next page, pass `?cursor=` set to the previous page's `nextCursor`. Deleted accounts are left out, and random or deleted users return `404`.
+- `GET /api/users/:username` returns a user's profile, with no login needed: `id`, `username`, `displayName`, `bio`, `createdAt`, `avatar`, `isPrivate`, `locked`, and the follower and following counts as `_count.followers` and `_count.following`. It never includes `email` or the birthday. For a private account the viewer can't see, `locked` is `true` and only `id`, `username`, `displayName`, `role`, `avatar`, and `isPrivate` are sent. `viewer: { following, followsYou, requested }` says how the logged-in user is connected (`null` when logged out or on your own profile). Usernames are matched in any letter case, and random or deleted users return `404`. Deleted accounts aren't counted.
+- `GET /api/users/:username/followers` lists the people who follow a user, and `GET /api/users/:username/following` lists the people they follow, with no login needed. Both return `{ "users": [...], "nextCursor": string | null }`: up to 50 users sorted by username, each with `id`, `username`, `displayName`, and `avatar`. For the next page, pass `?cursor=` set to the previous page's `nextCursor`. Deleted accounts are left out, and random or deleted users return `404`. Locked private accounts return `403` with `locked: true`, as does `GET /api/users/:username/posts`.
 
 Creating, editing, or deleting posts and creating comments requires a bearer token. The authenticated user's ID is always used as the author; client-supplied author IDs are ignored. Post responses include both the stable `authorId` ownership key and `author.username` for display.
 

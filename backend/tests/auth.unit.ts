@@ -23,3 +23,25 @@ test("session tokens are random and stored only as deterministic hashes", () => 
   assert.notEqual(hashSessionToken(first), first);
   assert.notEqual(hashSessionToken(first), hashSessionToken(second));
 });
+
+test("birthdays must be real dates between 1900 and today", async () => {
+  // userService imports the database client, which needs a URL to load. This test never queries it.
+  process.env.DATABASE_URL ??= "postgresql://unused@localhost/unused";
+  const { parseBirthday } = await import("../src/services/userService.js");
+  const today = new Date("2026-12-10T15:00:00Z");
+  assert.deepEqual(parseBirthday("2001-04-30", today), { birthday: new Date("2001-04-30T00:00:00Z") });
+  assert.deepEqual(parseBirthday("2000-02-29", today), { birthday: new Date("2000-02-29T00:00:00Z") }, "leap day");
+  assert.deepEqual(parseBirthday("2026-12-10", today), { birthday: new Date("2026-12-10T00:00:00Z") }, "today");
+  assert.deepEqual(parseBirthday(null, today), { birthday: null });
+  assert.deepEqual(parseBirthday("", today), { birthday: null });
+
+  for (const bad of ["2001-02-30", "2001-13-01", "1999-02-29"]) {
+    assert.deepEqual(parseBirthday(bad, today), { error: "birthday must be a real date" }, bad);
+  }
+  for (const bad of ["2026-12-11", "1899-12-31"]) {
+    assert.deepEqual(parseBirthday(bad, today), { error: "birthday must be between 1900 and today" }, bad);
+  }
+  for (const bad of ["04/30/2001", "2001-4-30", 20010430, true, "2001-04-30T00:00:00Z"]) {
+    assert.ok("error" in parseBirthday(bad, today), String(bad));
+  }
+});

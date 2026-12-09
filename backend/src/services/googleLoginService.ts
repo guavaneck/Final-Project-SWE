@@ -62,6 +62,39 @@ export class GoogleEmailInUseError extends GoogleLoginError {
   constructor() { super("An account with this email already exists. Log in with your username and password.", 409); }
 }
 
+// Thrown when the Google account is linked to a user who has turned Google sign-in off in their settings.
+export class GoogleSignInDisabledError extends GoogleLoginError {
+  readonly reason = "google_disabled";
+  constructor() { super("Google sign-in is turned off for this account. Log in with your username and password.", 403); }
+}
+
+// Links a Google account to a signed-in user, from their settings. Returns the outcome for the settings page:
+// "linked", "taken" (that Google account belongs to another user), or "already_linked" (the user has a
+// different Google account linked; they unlink it first).
+export async function linkGoogleAccount(userId: string, profile: { sub: string; email: string }) {
+  const [bySub, byUser] = await Promise.all([
+    prisma.googleIdentity.findUnique({ where: { googleSub: profile.sub }, select: { userId: true } }),
+    prisma.googleIdentity.findUnique({ where: { userId }, select: { googleSub: true } }),
+  ]);
+  if (bySub && bySub.userId !== userId) return "taken";
+  if (byUser && byUser.googleSub !== profile.sub) return "already_linked";
+  try {
+    await prisma.$transaction([
+      prisma.googleIdentity.upsert({
+        where: { userId },
+        create: { userId, googleSub: profile.sub, email: profile.email },
+        update: { email: profile.email },
+      }),
+      prisma.user.update({ where: { id: userId }, data: { googleSignInEnabled: true, updatedAt: new Date() } }),
+    ]);
+  } catch (error) {
+    // Someone else linked this Google account at the same moment.
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") return "taken";
+    throw error;
+  }
+  return "linked";
+}
+
 // Signs in the account linked to this Google ID, or creates a new Google-only account.
 // It never links to an existing account by email: registration doesn't verify emails, so
 // anyone could register someone else's address first and receive their Google sign-in.
@@ -124,16 +157,26 @@ async function saveYoutubeChannel(userId: string, accessToken: string, refreshTo
   return true;
 }
 
-export async function startGoogleLogin() {
+// Returns Google's consent URL. With linkUserId, finishing it links Google to that signed-in user instead of
+// signing in.
+export async function startGoogleLogin(linkUserId?: string) {
   const { clientId, redirectUri } = config();
   encryptionKey();
   const state = randomBytes(32).toString("base64url");
   const now = new Date();
   await prisma.googleLoginOAuthState.deleteMany({ where: { expiresAt: { lte: now } } });
-  await prisma.googleLoginOAuthState.create({ data: { id: randomUUID(), stateHash: digest(state), expiresAt: new Date(now.getTime() + LIFETIME_MS) } });
+  await prisma.googleLoginOAuthState.create({
+    data: { id: randomUUID(), stateHash: digest(state), linkUserId: linkUserId ?? null, expiresAt: new Date(now.getTime() + LIFETIME_MS) },
+  });
   const url = new URL(AUTHORIZE_URL);
   url.search = new URLSearchParams({ client_id: clientId, redirect_uri: redirectUri, response_type: "code", scope: SCOPES.join(" "), access_type: "offline", prompt: "consent", include_granted_scopes: "true", state }).toString();
   return url.toString();
+}
+
+// Whether this OAuth state came from linking in settings (so errors can send the user back there).
+export async function isLinkState(state: string): Promise<boolean> {
+  const record = await prisma.googleLoginOAuthState.findUnique({ where: { stateHash: digest(state) }, select: { linkUserId: true } });
+  return Boolean(record?.linkUserId);
 }
 
 export async function completeGoogleLogin(code: string, state: string) {
@@ -145,7 +188,18 @@ export async function completeGoogleLogin(code: string, state: string) {
   if (typeof token.access_token !== "string") throw new GoogleLoginError("Google did not return an access token.");
   const rawProfile = await googleJson(USERINFO_URL, { headers: { authorization: `Bearer ${token.access_token}` } }, "Google could not verify the signed-in account.");
   if (typeof rawProfile.sub !== "string" || typeof rawProfile.email !== "string" || rawProfile.email_verified !== true) throw new GoogleLoginError("A verified Google email is required.", 403);
+
+  if (record.linkUserId) {
+    const outcome = await linkGoogleAccount(record.linkUserId, { sub: rawProfile.sub, email: rawProfile.email.toLowerCase() });
+    if (outcome === "linked") {
+      try { await saveYoutubeChannel(record.linkUserId, token.access_token, typeof token.refresh_token === "string" ? token.refresh_token : null, typeof token.scope === "string" ? token.scope : null); }
+      catch (error) { console.error("Google linked without YouTube connection", error); }
+    }
+    return settingsRedirect(outcome);
+  }
+
   const user = await findOrCreateGoogleUser({ sub: rawProfile.sub, email: rawProfile.email.toLowerCase(), name: typeof rawProfile.name === "string" ? rawProfile.name : rawProfile.email });
+  if (!user.googleSignInEnabled) throw new GoogleSignInDisabledError();
   let youtubeConnected = false;
   try { youtubeConnected = await saveYoutubeChannel(user.id, token.access_token, typeof token.refresh_token === "string" ? token.refresh_token : null, typeof token.scope === "string" ? token.scope : null); }
   catch (error) { console.error("Google sign-in completed without YouTube connection", error); }
@@ -162,6 +216,13 @@ export async function consumeGoogleLoginCode(code: string) {
   if (!record || record.expiresAt <= new Date()) throw new GoogleLoginError("Google sign-in has expired. Try again.", 400);
   await prisma.googleLoginCode.delete({ where: { id: record.id } });
   return record.user;
+}
+
+// Where linking from the settings page ends up: /settings?google=<outcome>.
+export function settingsRedirect(outcome: string) {
+  const url = new URL("/settings", config().appUrl);
+  url.searchParams.set("google", outcome);
+  return url.toString();
 }
 
 export function failedLoginRedirect(reason?: string) {

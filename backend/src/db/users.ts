@@ -11,6 +11,7 @@ const publicUser = {
   accountStatus: true,
   isDeveloper: true,
   role: true,
+  isPrivate: true,
   avatarMediaId: true,
   createdAt: true,
   updatedAt: true,
@@ -60,6 +61,7 @@ export function getProfile(id: string) {
       displayName: true,
       isDeveloper: true,
       role: true,
+      isPrivate: true,
       bio: true,
       createdAt: true,
       avatarMedia: { select: storedMedia },
@@ -75,6 +77,7 @@ export function getPublicProfile(username: string) {
       username: true,
       displayName: true,
       role: true,
+      isPrivate: true,
       bio: true,
       createdAt: true,
       avatarMedia: { select: storedMedia },
@@ -89,7 +92,62 @@ export function getPublicProfile(username: string) {
 }
 
 export function getUserIdByUsername(username: string) {
-  return prisma.user.findFirst({ where: { username, deletedAt: null }, select: { id: true } });
+  return prisma.user.findFirst({ where: { username, deletedAt: null }, select: { id: true, isPrivate: true } });
+}
+
+// Google-only accounts are created with a placeholder instead of a password hash.
+export const hasPassword = (passwordHash: string) => !passwordHash.startsWith("oauth:");
+
+// What the user sees and changes on their settings page.
+export async function getSettings(id: string) {
+  const user = await prisma.user.findFirst({
+    where: { id, deletedAt: null },
+    select: {
+      birthday: true,
+      isPrivate: true,
+      googleSignInEnabled: true,
+      passwordHash: true,
+      googleIdentity: { select: { email: true } },
+      _count: { select: { followRequestsReceived: true } },
+    },
+  });
+  if (!user) return null;
+  return {
+    birthday: user.birthday ? user.birthday.toISOString().slice(0, 10) : null,
+    isPrivate: user.isPrivate,
+    hasPassword: hasPassword(user.passwordHash),
+    google: {
+      linked: user.googleIdentity !== null,
+      email: user.googleIdentity?.email ?? null,
+      signInEnabled: user.googleSignInEnabled,
+    },
+    pendingFollowRequests: user._count.followRequestsReceived,
+  };
+}
+
+// Omitted fields are left as they are; a null birthday clears it. Making an account public approves every
+// pending follow request, since anyone can now follow it without asking.
+export async function updateSettings(
+  id: string,
+  changes: { birthday?: Date | null; isPrivate?: boolean; googleSignInEnabled?: boolean },
+): Promise<void> {
+  await prisma.$transaction(async (transaction) => {
+    await transaction.user.update({ where: { id }, data: { ...changes, updatedAt: new Date() } });
+    if (changes.isPrivate !== false) return;
+    const pending = await transaction.followRequest.findMany({ where: { targetId: id }, select: { requesterId: true } });
+    if (!pending.length) return;
+    await transaction.userFollow.createMany({
+      data: pending.map(({ requesterId }) => ({ followerId: requesterId, followedId: id })),
+      skipDuplicates: true,
+    });
+    await transaction.followRequest.deleteMany({ where: { targetId: id } });
+  });
+}
+
+// Removes the user's linked Google account. Returns false if none was linked.
+export async function unlinkGoogle(userId: string): Promise<boolean> {
+  const result = await prisma.googleIdentity.deleteMany({ where: { userId } });
+  return result.count === 1;
 }
 
 export interface UserPage {

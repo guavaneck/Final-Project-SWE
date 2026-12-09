@@ -162,6 +162,7 @@ label {
 input[type="text"],
 input[type="email"],
 input[type="password"],
+input[type="date"],
 textarea,
 select {
   width: 100%;
@@ -174,6 +175,28 @@ select {
 }
 
 textarea { min-height: 77px; resize: vertical; }
+input[type="date"] { max-width: 220px; color-scheme: dark; }
+
+/* A checkbox with its label beside it, e.g. in Settings. */
+label.check { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: 0.85rem; color: var(--text); cursor: pointer; }
+label.check input { margin: 0; width: 16px; height: 16px; accent-color: var(--accent); }
+label.check:has(input:disabled) { cursor: not-allowed; opacity: 0.6; }
+
+.page-title { margin: 0 0 12px; }
+.count-badge {
+  display: inline-block; min-width: 20px; padding: 1px 7px; border-radius: 999px;
+  background: var(--accent); color: #fff; font-size: 0.7rem; text-align: center; vertical-align: middle;
+}
+
+/* Private accounts */
+.lock-icon { display: inline-block; vertical-align: -2px; color: var(--muted); }
+h2 .lock-icon { width: 17px; height: 17px; }
+.redacted-block { display: grid; gap: 8px; margin-top: 14px; }
+.redacted-stats { margin-top: 12px; }
+.redacted { display: inline-block; height: 12px; border-radius: 6px; background: var(--line); }
+.private-notice { text-align: center; padding-block: 26px; }
+.private-notice-icon .lock-icon { width: 34px; height: 34px; margin-bottom: 6px; }
+.private-notice p { margin: 6px auto 0; max-width: 440px; }
 
 .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .row.top-gap { margin-top: 10px; }

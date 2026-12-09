@@ -9,7 +9,7 @@ import * as postService from "../services/postService.js";
 import * as mediaService from "../services/mediaService.js";
 import { centerPico8Export, checkPico8Widget, gameFileType, pico8WidgetUrl, readGameFiles } from "../services/pico8Service.js";
 import { authenticatedUser } from "../middleware/auth.js";
-import { findUser } from "./userController.js";
+import { checkCanViewProfile, findUser } from "./userController.js";
 
 const POST_TYPES = ["text", "link", "media", "pico8"] as const;
 const PICO8_LINK_ERROR = "Enter a Lexaloffle BBS post or widget URL with a cartridge pid.";
@@ -342,7 +342,7 @@ export async function communityFeed(req: Request<{ communityId: string }>, res: 
 //GET /api/users/:username/posts
 export async function userFeed(req: Request<{ username: string }>, res: Response) {
   const user = await findUser(req, res);
-  if (!user) return;
+  if (!user || !(await checkCanViewProfile(req, res, user))) return;
   const page = readPage(req, res);
   if (!page) return;
 

@@ -66,7 +66,20 @@ import {
   deleteUnusedMedia,
 } from "../src/db/index.js";
 import type { FeedOptions, PageCursor } from "../src/db/index.js";
-import { findOrCreateGoogleUser, GoogleEmailInUseError } from "../src/services/googleLoginService.js";
+import { findOrCreateGoogleUser, GoogleEmailInUseError, linkGoogleAccount } from "../src/services/googleLoginService.js";
+import {
+  approveFollowRequest,
+  canViewProfile,
+  declineFollowRequest,
+  getRelationship,
+  getSettings,
+  listFollowRequests,
+  listSentFollowRequestIds,
+  requestFollow,
+  unfollowUser,
+  unlinkGoogle,
+  updateSettings,
+} from "../src/db/index.js";
 
 const createdUserIds: string[] = [];
 const createdCommunityIds: string[] = [];
@@ -550,6 +563,7 @@ test("public profiles", async () => {
     displayName: "Steve",
     bio: "Hi there",
     role: "user",
+    isPrivate: false,
     createdAt: user.createdAt,
     avatarMedia: null,
     _count: { followers: 0, following: 0 },
@@ -583,7 +597,7 @@ test("followers, following, and a user's posts", async () => {
   assert.deepEqual(names(await listFollowers(star.id, { limit: 10, after: ann.username })), [bob.username]);
   assert.deepEqual(names(await listFollowing(star.id, { limit: 10 })), [ann.username]);
   assert.deepEqual((await getPublicProfile(star.username))?._count, { followers: 2, following: 1 });
-  assert.deepEqual(await getUserIdByUsername(star.username), { id: star.id });
+  assert.deepEqual(await getUserIdByUsername(star.username), { id: star.id, isPrivate: false });
   assert.equal(await getUserIdByUsername(gone.username), null);
 
   const open = await createCommunity({ creatorId: star.id, slug: `open-${suffix}`, name: "Open" });
@@ -642,4 +656,114 @@ test("Google sign-in never takes over an existing account by email", async () =>
   createdUserIds.push(a!.id);
   assert.equal(a!.id, b!.id);
   assert.equal(await prisma.user.count({ where: { email: `race_${suffix}@example.com` } }), 1);
+});
+
+test("private accounts: follow requests and mutual-only visibility", async () => {
+  const suffix = `${Date.now()}`;
+  const make = (name: string) => createUser({
+    username: `${name}_${suffix}`.slice(0, 32),
+    email: `${name}_${suffix}@example.com`,
+    passwordHash: "test-hash",
+    displayName: name,
+  });
+  const [owner, fan, friend, stranger] = await Promise.all([make("pv_owner"), make("pv_fan"), make("pv_friend"), make("pv_stranger")]);
+  createdUserIds.push(owner.id, fan.id, friend.id, stranger.id);
+  const community = await createCommunity({ creatorId: owner.id, slug: `pv_${suffix}`.slice(0, 32), name: "Private test" });
+  createdCommunityIds.push(community.id);
+  const post = await createPost({ authorId: owner.id, communityId: community.id, postType: "text", title: "Owner post", body: "hi" });
+
+  // fan already follows before the account goes private, and stays.
+  await followUser(fan.id, owner.id);
+  await updateSettings(owner.id, { isPrivate: true, birthday: new Date("2001-04-30T00:00:00Z") });
+  let settings = await getSettings(owner.id);
+  assert.equal(settings?.isPrivate, true);
+  assert.equal(settings?.birthday, "2001-04-30");
+  assert.ok((await getRelationship(fan.id, owner.id)).following, "existing follower kept");
+
+  // Visibility: owner and mutuals only.
+  const ownerRef = { id: owner.id, isPrivate: true };
+  assert.equal(await canViewProfile(owner.id, ownerRef), true, "owner");
+  assert.equal(await canViewProfile(undefined, ownerRef), false, "logged out");
+  assert.equal(await canViewProfile(stranger.id, ownerRef), false, "stranger");
+  assert.equal(await canViewProfile(fan.id, ownerRef), false, "one-way follower");
+  await followUser(owner.id, fan.id);
+  assert.equal(await canViewProfile(fan.id, ownerRef), true, "mutual");
+  assert.equal(await canViewProfile(stranger.id, { id: owner.id, isPrivate: false }), true, "public accounts are open");
+
+  // Home feed: a private account's posts reach followers only when mutual.
+  const homeIds = async (userId: string) => (await listHomeFeed(userId, { limit: 100 })).map((p) => p.id);
+  await followUser(friend.id, owner.id);
+  assert.equal((await homeIds(friend.id)).includes(post.id), false, "one-way follower doesn't see it");
+  assert.equal((await homeIds(fan.id)).includes(post.id), true, "mutual sees it");
+
+  // Requests: pending until approved or declined; unfollowing cancels one.
+  await unfollowUser(friend.id, owner.id);
+  await requestFollow(friend.id, owner.id);
+  await requestFollow(stranger.id, owner.id);
+  await requestFollow(stranger.id, owner.id); // idempotent
+  assert.deepEqual((await listFollowRequests(owner.id)).map((r) => r.requester.id), [friend.id, stranger.id]);
+  assert.deepEqual(await listSentFollowRequestIds(stranger.id), [owner.id]);
+  assert.equal((await getSettings(owner.id))?.pendingFollowRequests, 2);
+  assert.equal(await approveFollowRequest(owner.id, friend.id), true);
+  assert.equal(await approveFollowRequest(owner.id, friend.id), false, "already handled");
+  assert.ok((await getRelationship(friend.id, owner.id)).following);
+  assert.equal(await declineFollowRequest(owner.id, stranger.id), true);
+  assert.equal((await getRelationship(stranger.id, owner.id)).following, false);
+  await requestFollow(stranger.id, owner.id);
+  assert.equal(await unfollowUser(stranger.id, owner.id), true, "cancels the request");
+  assert.deepEqual(await listSentFollowRequestIds(stranger.id), []);
+
+  // Going public approves whatever is still pending.
+  await requestFollow(stranger.id, owner.id);
+  await updateSettings(owner.id, { isPrivate: false });
+  assert.ok((await getRelationship(stranger.id, owner.id)).following, "pending request approved");
+  assert.equal((await listFollowRequests(owner.id)).length, 0);
+
+  // Clearing the birthday.
+  await updateSettings(owner.id, { birthday: null });
+  settings = await getSettings(owner.id);
+  assert.equal(settings?.birthday, null);
+});
+
+test("Google linking, unlinking, and the sign-in switch", async () => {
+  const suffix = `${Date.now()}`;
+  const make = (name: string) => createUser({
+    username: `${name}_${suffix}`.slice(0, 32),
+    email: `${name}_${suffix}@example.com`,
+    passwordHash: "scrypt:salt:hash",
+    displayName: name,
+  });
+  const [alice, bob] = await Promise.all([make("gl_alice"), make("gl_bob")]);
+  createdUserIds.push(alice.id, bob.id);
+  const sub = (name: string) => `test-link-${name}-${suffix}`;
+
+  assert.equal((await getSettings(alice.id))?.google.linked, false);
+  assert.equal((await getSettings(alice.id))?.hasPassword, true);
+  await updateSettings(alice.id, { googleSignInEnabled: false });
+
+  // Linking turns Google sign-in back on.
+  assert.equal(await linkGoogleAccount(alice.id, { sub: sub("alice"), email: "alice@gmail.example" }), "linked");
+  let google = (await getSettings(alice.id))?.google;
+  assert.deepEqual(google, { linked: true, email: "alice@gmail.example", signInEnabled: true });
+  assert.equal(await linkGoogleAccount(alice.id, { sub: sub("alice"), email: "alice@gmail.example" }), "linked", "relinking is fine");
+
+  // The same Google account can't go to a second user, and a user can't hold two.
+  assert.equal(await linkGoogleAccount(bob.id, { sub: sub("alice"), email: "alice@gmail.example" }), "taken");
+  assert.equal(await linkGoogleAccount(alice.id, { sub: sub("other"), email: "other@gmail.example" }), "already_linked");
+
+  // Signing in with Google finds the linked account, which carries the switch.
+  const signedIn = await findOrCreateGoogleUser({ sub: sub("alice"), email: "alice@gmail.example", name: "Alice" });
+  assert.equal(signedIn.id, alice.id);
+  await updateSettings(alice.id, { googleSignInEnabled: false });
+  assert.equal((await findOrCreateGoogleUser({ sub: sub("alice"), email: "alice@gmail.example", name: "Alice" })).googleSignInEnabled, false);
+
+  assert.equal(await unlinkGoogle(alice.id), true);
+  assert.equal(await unlinkGoogle(alice.id), false);
+  google = (await getSettings(alice.id))?.google;
+  assert.equal(google?.linked, false);
+
+  // Google-only accounts report no password.
+  const googleOnly = await findOrCreateGoogleUser({ sub: sub("only"), email: `gonly_${suffix}@example.com`, name: "Only" });
+  createdUserIds.push(googleOnly.id);
+  assert.equal((await getSettings(googleOnly.id))?.hasPassword, false);
 });

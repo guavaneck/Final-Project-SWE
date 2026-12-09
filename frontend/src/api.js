@@ -35,6 +35,7 @@ const toUser = (u) => ({
   email: u.email,
   isDeveloper: Boolean(u.isDeveloper),
   isAdmin: u.role === 'admin',
+  isPrivate: Boolean(u.isPrivate),
   bio: u.bio ?? '',
   joined: u.createdAt ? Date.parse(u.createdAt) : null,
   avatarUrl: u.avatar ? u.avatar.url : null
@@ -133,22 +134,44 @@ const api = {
 
   // Users
   getUser: async () => toUser((await request('GET', '/auth/me')).user),
+  // locked: a private account the viewer can't see into; only its name and avatar come back.
+  // viewer: how the logged-in user is connected to this one (null on your own profile).
   getPublicUser: async (username) => {
-    const {user} = await request('GET', `/users/${encodeURIComponent(username)}`);
-    return {...toUser(user), followerCount: user._count.followers, followingCount: user._count.following};
+    const {user, viewer} = await request('GET', `/users/${encodeURIComponent(username)}`);
+    return {
+      ...toUser(user),
+      locked: Boolean(user.locked),
+      followerCount: user._count?.followers ?? null,
+      followingCount: user._count?.following ?? null,
+      viewer: viewer ?? null
+    };
   },
   updateUser: async ({username, displayName, bio}) =>
     toUser((await request('PATCH', '/users/me', {username, displayName, bio})).user),
-  // Signs out the user's other sessions; this one stays logged in.
+  // Signs out the user's other sessions; this one stays logged in. Accounts made with Google that have no
+  // password yet leave currentPassword out.
   changePassword: (currentPassword, newPassword) =>
-    request('PUT', '/users/me/password', {currentPassword, newPassword}),
+    request('PUT', '/users/me/password', currentPassword ? {currentPassword, newPassword} : {newPassword}),
+  // Settings: birthday ('YYYY-MM-DD' or null), isPrivate, hasPassword, google {linked, email, signInEnabled}.
+  getSettings: () => request('GET', '/users/me/settings'),
+  updateSettings: (changes) => request('PATCH', '/users/me/settings', changes),
+  unlinkGoogle: () => request('DELETE', '/users/me/google'),
+  // Returns Google's consent page; finishing it comes back to /settings?google=<outcome>.
+  startGoogleLink: async () => (await request('POST', '/auth/google/link')).authorizationUrl,
+  listFollowRequests: async () => (await request('GET', '/users/me/follow-requests'))
+    .map((r) => ({...toUser(r.user), requestedAt: Date.parse(r.requestedAt)})),
+  listSentFollowRequests: async () => new Set(await request('GET', '/users/me/follow-requests/sent')),
+  approveFollowRequest: (userId) => request('PUT', `/users/me/follow-requests/${userId}`),
+  declineFollowRequest: (userId) => request('DELETE', `/users/me/follow-requests/${userId}`),
   setAvatar: async (file) => {
     const media = await api.uploadMedia(file);
     return toUser((await request('PUT', '/users/me/avatar', {mediaId: media.id})).user);
   },
   removeAvatar: async () => toUser((await request('DELETE', '/users/me/avatar')).user),
   listFollowing: async () => new Set(await request('GET', '/users/me/following')),
-  followUser: (id) => request('PUT', `/users/${id}/follow`),
+  // Resolves to 'following', or 'requested' for a private account (its owner must approve).
+  followUser: async (id) => (await request('PUT', `/users/${id}/follow`)).status,
+  // Also cancels a pending follow request.
   unfollowUser: (id) => request('DELETE', `/users/${id}/follow`),
   listFollows: async (username, list, cursor) => {
     const query = cursor ? `?${new URLSearchParams({cursor})}` : '';
